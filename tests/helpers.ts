@@ -2,8 +2,19 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import net from 'node:net';
 
-export async function startServer(port: number): Promise<{ proc: ChildProcess; url: string; stop: () => Promise<void> }> {
+/** A port nothing listens on (avoids clashing with a leftover server). */
+function freePort(): Promise<number> {
+  return new Promise((res, rej) => {
+    const s = net.createServer();
+    s.once('error', rej);
+    s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
+  });
+}
+
+export async function startServer(_preferred?: number): Promise<{ proc: ChildProcess; url: string; stop: () => Promise<void> }> {
+  const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-test-'));
   const proc = spawn(process.execPath, ['src/server/index.ts'], {
     env: { ...process.env, PORT: String(port), BR_DB: path.join(dir, 'test.db') },

@@ -62,6 +62,9 @@ test('8 players race: server-authoritative finish order, 10s rule, DNF, rewards'
 
     const finishes: FinishEvent[] = [];
     host.on('race:finish', (f: FinishEvent) => finishes.push(f));
+    // keep the latest room state: the server may send it in the same burst as race:result
+    let lastState: RoomState | null = null;
+    host.on('room:state', (s: RoomState) => { lastState = s; });
     const resultP = once<RaceResult>(host, 'race:result', 60_000);
     const startP = sockets.map((s) => once<RaceStartPayload>(s, 'race:start'));
     const st = await emitAck(host, 'room:start');
@@ -104,8 +107,8 @@ test('8 players race: server-authoritative finish order, 10s rule, DNF, rewards'
     for (const r of dnf) assert.equal(r.rank, finishes.length + 1, 'DNF share last rank');
     assert.ok(result.rows[0].reward && result.rows[0].reward.coins > 0, 'rewards granted');
 
-    const state = await new Promise<RoomState>((res) => host.once('room:state', res));
-    assert.equal(state.phase, 'waiting');
+    for (let i = 0; i < 50 && (lastState as RoomState | null)?.phase !== 'waiting'; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal((lastState as RoomState | null)?.phase, 'waiting', 'room returns to waiting after the race');
     const me = await api(srv.url, 'GET', '/me', undefined, users[0].token);
     assert.equal(me.me.profile.stats.wins, 1);
     assert.ok(me.me.missions.list.length === 3);
