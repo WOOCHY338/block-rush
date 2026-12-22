@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>BLOCK RUSH — world art preview</title>
+  <style>
+    html, body { margin: 0; background: #101522; color: #F2F5FA; font: 12px/1.4 ui-monospace, Consolas, monospace; }
+    .bar { display: flex; gap: 6px; align-items: center; padding: 8px 12px; background: #19243A; flex-wrap: wrap; }
+    button { background: #23334D; color: #F2F5FA; border: 1px solid #2e4262; padding: 4px 10px; font: inherit; cursor: pointer; }
+    button.on { background: #55DDF5; color: #101522; border-color: #55DDF5; }
+    canvas { image-rendering: pixelated; display: block; }
+    #view { width: 960px; height: 540px; margin: 10px 12px; border: 1px solid #23334D; }
+    #atlas { margin: 10px 12px; border: 1px solid #23334D; }
+    .info { color: #9EADC4; margin-left: 12px; }
+  </style>
+</head>
+<body>
+  <div class="bar" id="bar"></div>
+  <canvas id="view" width="480" height="270"></canvas>
+  <div class="info" id="perf"></div>
+  <canvas id="atlas"></canvas>
+  <script type="module" src="./art-world.ts"></script>
+</body>
+</html>

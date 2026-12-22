@@ -1,0 +1,181 @@
+import { useEffect, useRef, useState } from 'react';
+import { Btn, Icon, Avatar, fmtMs } from '../common.tsx';
+import { GameHost } from '../game/GameHost.tsx';
+import { useApp, go, setState, leaveRoom } from '../../state/app.ts';
+import { GameView } from '../../game/view.ts';
+import { OnlineRace, type LiveRow } from '../../game/online.ts';
+import { audio } from '../../game/audio/audio.ts';
+import type { RaceResult } from '../../../shared/protocol.ts';
+import { getItem } from '../../../shared/cosmetics.ts';
+import { Level } from '../../../shared/map.ts';
+import { settings } from '../../state/settings.ts';
+
+export function ResultsTable({ result, myId }: { result: RaceResult; myId: string }) {
+  return (
+    <div className="px sunk" style={{ padding: 0 }}>
+      {result.rows.map((r, i) => (
+        <div key={r.userId} className={'res-row' + (r.userId === myId ? ' me' : '')} style={{ animationDelay: `${i * 70}ms` }}>
+          <span className={'rk r' + (r.finished ? r.rank : 0)}>{r.finished ? r.rank : '-'}</span>
+          <Avatar look={r.look} scale={2} anim={r.finished && r.rank === 1 ? 'win' : 'idle'} animate={r.finished && r.rank === 1} />
+          <span className="col" style={{ gap: 0 }}>
+            <span className={r.userId === myId ? 'gold' : ''}>{r.nickname}</span>
+            <span className="small muted">{r.finished ? (r.rank === 1 ? '우승' : `${r.rank}위 완주`) : '미완주 (공동 최하위)'}</span>
+          </span>
+          <span style={{ fontFamily: 'var(--f-mono)', fontSize: 14 }} className={r.finished ? '' : 'dim'}>{r.finished ? fmtMs(r.ms) : 'DNF'}</span>
+          <span className="rw row small" style={{ gap: 6, justifyContent: 'flex-end' }}>
+            {r.reward && <><span className="gold row" style={{ gap: 2 }}><Icon name="coin" scale={1} />+{r.reward.coins}</span><span className="cyan">EXP+{r.reward.xp}</span></>}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function RaceScreen() {
+  const race = useApp((s) => s.race);
+  const result = useApp((s) => s.result);
+  const me = useApp((s) => s.me);
+  const room = useApp((s) => s.room);
+  const conn = useApp((s) => s.conn);
+  const sessRef = useRef<OnlineRace | null>(null);
+  const timeRef = useRef<HTMLSpanElement>(null);
+  const [live, setLive] = useState<LiveRow[]>([]);
+  const [count, setCount] = useState(0);
+  const [remain, setRemain] = useState<number | null>(null);
+  const [myRank, setMyRank] = useState<number | null>(null);
+  const [stale, setStale] = useState(false);
+  const tickAcc = useRef(0);
+
+  useEffect(() => {
+    if (race) audio.music(race.start.settings.bgm);
+  }, [race?.start.raceId]);
+
+  useEffect(() => {
+    if (result) {
+      audio.music('results');
+      const mine = result.rows.find((r) => r.userId === me?.profile.id);
+      if (mine?.reward?.coins) setTimeout(() => audio.play('coin'), 900);
+      if (mine?.reward?.item) setTimeout(() => audio.play('levelup'), 1300);
+    }
+  }, [result?.raceId]);
+
+  if (!race || !me) {
+    return (
+      <div className="race" style={{ display: 'grid', placeItems: 'center' }}>
+        <Btn onClick={() => go({ name: room ? 'room' : 'lobby' }, { replace: true })}>돌아가기</Btn>
+      </div>
+    );
+  }
+  const myId = me.profile.id;
+  const finished = result && result.raceId === race.start.raceId ? result : null;
+
+  const toRoom = (pick?: boolean) => {
+    setState({ race: null });
+    go({ name: 'room' }, { replace: true });
+    if (pick) sessionStorage.setItem('br.pickMap', '1');
+  };
+
+  const humanRank = (n: number) => `${n}등`;
+  const connected = new Set((room?.members ?? []).filter((m) => m.connected).map((m) => m.id));
+
+  return (
+    <div className="race">
+      <GameHost
+        key={race.start.raceId}
+        create={(el) => {
+          const view = new GameView(el, new Level(race.start.data), race.start.settings.theme);
+          view.showNames = settings.get().names;
+          const sess = new OnlineRace(view, race.start, myId, race.resume);
+          sessRef.current = sess;
+          return { view, input: sess.input, frame: (dt) => sess.frame(dt), destroy: () => sess.destroy() };
+        }}
+        onFrame={(_s, dt) => {
+          const sess = sessRef.current;
+          if (!sess) return;
+          if (timeRef.current) timeRef.current.textContent = fmtMs(sess.elapsedMs());
+          tickAcc.current += dt;
+          const c = sess.countdown();
+          if (c !== count) setCount(c);
+          if (tickAcc.current > 0.15) {
+            tickAcc.current = 0;
+            setLive(sess.live(connected));
+            const r = sess.remaining();
+            setRemain(r === null ? null : Math.ceil(r));
+            const mine = sess.finishes.find((f) => f.userId === myId);
+            setMyRank(mine ? mine.rank : null);
+            setStale(sess.stale());
+          }
+        }}
+      />
+      <div className="hud">
+        <div className="hud-top">
+          <div className="hud-box hud-map">
+            <span className="n">{race.start.mapName}</span>
+            <span className="small muted">{race.start.players.length}명 레이스{sessRef.current?.spectator ? ' · 관전 중' : ''}</span>
+          </div>
+          <div className="hud-box">
+            <div className="small muted">경과 시간</div>
+            <span className="hud-time" ref={timeRef}>00:00.00</span>
+          </div>
+        </div>
+        {remain !== null && !finished && (
+          <div className={'endtimer' + (remain <= 3 ? ' urgent' : '')}>
+            <div className="small">{myRank ? `${humanRank(myRank)}로 도착! 경기 종료까지` : '1등 도착! 남은 시간'}</div>
+            <div className="big">{remain}초</div>
+          </div>
+        )}
+        <div className="hud-rank">
+          {live.map((r, i) => (
+            <div key={r.id} className={'r' + (r.self ? ' me' : '') + (r.rank ? ' fin' : '')} style={{ opacity: r.connected ? 1 : 0.5 }}>
+              <span className={r.rank === 1 ? 'gold' : ''} style={{ fontFamily: 'var(--f-big)' }}>{r.rank ?? i + 1}</span>
+              <span className="col" style={{ gap: 2, minWidth: 0 }}>
+                <span className="ell small">{r.nickname}</span>
+                <span className="bar"><i style={{ width: `${Math.round(r.progress * 100)}%`, background: r.rank ? 'var(--good)' : undefined }} /></span>
+              </span>
+              <span className="p small" style={{ textAlign: 'right' }}>{r.rank ? '완주' : r.connected ? `${Math.round(r.progress * 100)}%` : '끊김'}</span>
+            </div>
+          ))}
+        </div>
+        {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
+        {count === 0 && !remain && live.length > 0 && (sessRef.current?.elapsedMs() ?? 9999) < 900 && <div className="countdown"><div className="n go">GO!</div></div>}
+        {myRank && !finished && (
+          <div className="banner px" key={myRank}>
+            <div className="big">{myRank === 1 ? '1등!' : humanRank(myRank)}</div>
+            <div className="muted">{myRank === 1 ? '우승을 축하해요! 다른 플레이어는 10초 안에 들어와야 해요.' : '완주! 결과를 기다리는 중...'}</div>
+          </div>
+        )}
+        {(stale || conn !== 'online') && !finished && <div className="hud-box" style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', color: 'var(--accent2)' }}>서버와 연결이 불안정해요. 다시 연결하는 중...</div>}
+        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프</div>
+        {finished && (
+          <div className="modal-bg" style={{ background: 'rgba(5,7,13,0.7)' }}>
+            <div className="results col" style={{ gap: 12 }}>
+              <div className="row">
+                <h2 className="grow" style={{ fontSize: 22 }}><Icon name="trophy" scale={2} /> 경기 결과</h2>
+                <span className="muted">{finished.mapName}</span>
+              </div>
+              <ResultsTable result={finished} myId={myId} />
+              {(() => {
+                const mine = finished.rows.find((r) => r.userId === myId);
+                if (!mine?.reward) return null;
+                return (
+                  <div className="px row" style={{ padding: '10px 14px', gap: 14 }}>
+                    <span className="grow">{mine.finished ? `${mine.rank}위 보상` : '참가 보상'}</span>
+                    <span className="chip coin"><Icon name="coin" />+{mine.reward.coins}</span>
+                    <span className="chip">EXP +{mine.reward.xp}</span>
+                    {mine.reward.levelUp && <span className="chip gold">레벨 업!</span>}
+                    {mine.reward.item && <span className="chip green">{getItem(mine.reward.item)?.name} 획득!</span>}
+                  </div>
+                );
+              })()}
+              <div className="row">
+                <Btn variant="primary" size="lg" icon="refresh" className="grow" onClick={() => toRoom()}>다시 플레이</Btn>
+                <Btn size="lg" icon="maps" className="grow" onClick={() => toRoom(true)}>{room?.hostId === myId ? '다음 맵 선택' : '대기실로'}</Btn>
+                <Btn size="lg" icon="users" className="grow" onClick={() => { leaveRoom(); setState({ race: null }); go({ name: 'lobby' }, { replace: true }); }}>공방으로</Btn>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

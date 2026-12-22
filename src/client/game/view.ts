@@ -1,0 +1,518 @@
+// Game renderer: low-res pixel buffer upscaled by an integer factor, parallax background,
+// chunk-cached tile layer, actors with squash & stretch, particles, camera and screen shake.
+import { TILE, T, IS_DECO, type ThemeId } from '../../shared/tiles.ts';
+import { Level, moverPos } from '../../shared/map.ts';
+import { P as PHYS, EV_JUMP, EV_AIRJUMP, EV_LAND, EV_PAD, EV_DIE, EV_RESPAWN, EV_CHECKPOINT, EV_FINISH } from '../../shared/physics.ts';
+import { colorOf, type Look } from '../../shared/cosmetics.ts';
+import { getTileSprite, computeMask, getCheckpointSprite, getFinishSprite, getPadSprite, drawMover, drawBackground, themeInfo } from './art/world.ts';
+import { getCharFrame, CHAR_W, CHAR_H, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from './art/character.ts';
+import { audio } from './audio/audio.ts';
+import { settings } from '../state/settings.ts';
+
+export interface Actor {
+  id: string;
+  look: Look;
+  name: string;
+  self: boolean;
+  x: number; // hitbox left/top (px)
+  y: number;
+  vx: number;
+  vy: number;
+  grounded: boolean;
+  face: number;
+  dead: boolean;
+  finished: boolean;
+  // visual
+  anim: CharAnim;
+  animT: number;
+  sx: number; // squash/stretch scale
+  sy: number;
+  flash: number;
+  ghosts: { x: number; y: number; f: HTMLCanvasElement; flip: boolean; life: number }[];
+  ghostT: number;
+  trailT: number;
+  rank: number | null;
+}
+
+interface Particle {
+  x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; g: number; drag: number; kind: 0 | 1 | 2; // 0 square, 1 ring, 2 spark
+}
+
+const CHUNK = 32; // tiles
+
+export class GameView {
+  readonly canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private buf: HTMLCanvasElement;
+  private bctx: CanvasRenderingContext2D;
+  scale = 3;
+  vw = 480;
+  vh = 270;
+  level: Level;
+  theme: ThemeId;
+  camX = 0;
+  camY = 0;
+  private shakeT = 0;
+  private shakeMag = 0;
+  private flashT = 0;
+  private flashColor = '#ffffff';
+  readonly actors = new Map<string, Actor>();
+  private particles: Particle[] = [];
+  private chunks = new Map<string, HTMLCanvasElement>();
+  private padHits = new Map<number, number>(); // tile index -> time
+  activeCheckpoint = -1;
+  tick = 0; // for movers
+  time = 0; // seconds
+  follow: string | null = null;
+  private ro: ResizeObserver;
+  private dust: string;
+  showNames = true;
+  /** Silence gameplay sfx (menu previews). */
+  muted = false;
+  /** Editor zoom: force an integer pixel scale instead of the automatic one. */
+  fixedScale: number | null = null;
+  /** Called after resize (editor uses it to keep the view stable). */
+  onResize: (() => void) | null = null;
+
+  constructor(container: HTMLElement, level: Level, theme: ThemeId) {
+    this.level = level;
+    this.theme = theme;
+    this.dust = themeInfo(theme).dust;
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'game-canvas';
+    container.appendChild(this.canvas);
+    this.ctx = this.canvas.getContext('2d', { alpha: false })!;
+    this.buf = document.createElement('canvas');
+    this.bctx = this.buf.getContext('2d')!;
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(container);
+    this.resize();
+    this.camX = Math.max(0, level.startX - this.vw / 3);
+    this.camY = Math.max(0, Math.min(level.pxH - this.vh, level.startY - this.vh * 0.6));
+  }
+
+  destroy() {
+    this.ro.disconnect();
+    this.canvas.remove();
+  }
+
+  setLevel(level: Level, theme: ThemeId) {
+    this.level = level;
+    this.theme = theme;
+    this.dust = themeInfo(theme).dust;
+    this.chunks.clear();
+  }
+
+  /** Invalidate cached tile chunks around a tile (editor). */
+  invalidateTile(tx: number, ty: number) {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      this.chunks.delete(`${Math.floor((tx + dx) / CHUNK)},${Math.floor((ty + dy) / CHUNK)}`);
+    }
+  }
+
+  invalidateAll() { this.chunks.clear(); }
+
+  resize() {
+    const r = this.canvas.parentElement!.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(1, Math.floor(r.width * dpr));
+    const H = Math.max(1, Math.floor(r.height * dpr));
+    // integer scale so that roughly 17–19 tiles are visible vertically
+    const target = settings.get().zoom === 'far' ? 340 : 280;
+    this.scale = this.fixedScale ?? Math.max(1, Math.round(H / target));
+    this.vw = Math.ceil(W / this.scale);
+    this.vh = Math.ceil(H / this.scale);
+    this.buf.width = this.vw;
+    this.buf.height = this.vh;
+    this.canvas.width = this.vw * this.scale;
+    this.canvas.height = this.vh * this.scale;
+    this.canvas.style.width = (this.vw * this.scale) / dpr + 'px';
+    this.canvas.style.height = (this.vh * this.scale) / dpr + 'px';
+    this.ctx.imageSmoothingEnabled = false;
+    this.bctx.imageSmoothingEnabled = false;
+    this.onResize?.();
+  }
+
+  // ---------------------------------------------------------------- actors
+
+  addActor(id: string, look: Look, name: string, self: boolean): Actor {
+    const a: Actor = {
+      id, look, name, self, x: this.level.startX - PHYS.W / 2, y: this.level.startY - PHYS.H, vx: 0, vy: 0,
+      grounded: true, face: 1, dead: false, finished: false, anim: 'idle', animT: 0, sx: 1, sy: 1, flash: 0,
+      ghosts: [], ghostT: 0, trailT: 0, rank: null,
+    };
+    this.actors.set(id, a);
+    return a;
+  }
+
+  /** React to simulation events of an actor (feedback / "타격감"). */
+  events(a: Actor, ev: number) {
+    if (!ev) return;
+    const loud = a.self ? 1 : 0.35;
+    const pan = a.self ? 0 : Math.max(-1, Math.min(1, (a.x - this.camX - this.vw / 2) / (this.vw / 2)));
+    const near = a.self || Math.abs(a.x - (this.camX + this.vw / 2)) < this.vw;
+    const fx = a.x + PHYS.W / 2, fy = a.y + PHYS.H;
+    const body = colorOf(a.look.color);
+    if (ev & EV_JUMP) {
+      a.sx = 0.7; a.sy = 1.35;
+      this.burst(fx, fy, 5, this.dust, { spread: 1.2, up: 0.6, life: 16 });
+      if (near && !this.muted) audio.play('jump', { vol: loud, pan });
+    }
+    if (ev & EV_AIRJUMP) {
+      a.sx = 0.75; a.sy = 1.3;
+      this.ring(fx, fy - 2, '#f2f5fa');
+      if (near && !this.muted) audio.play('airjump', { vol: loud, pan });
+    }
+    if (ev & EV_LAND) {
+      const hard = Math.min(1, Math.abs(a.vy) / PHYS.MAX_FALL + 0.35);
+      a.sx = 1.25 + hard * 0.15; a.sy = 0.75 - hard * 0.1;
+      this.burst(fx, fy, 4 + Math.round(hard * 4), this.dust, { spread: 1.6, up: 0.4, life: 18, side: true });
+      if (a.self && hard > 0.8) this.shake(1.4, 0.12);
+      if (near && !this.muted) audio.play('land', { vol: loud * (0.5 + hard * 0.6), pan });
+    }
+    if (ev & EV_PAD) {
+      a.sx = 0.65; a.sy = 1.45;
+      const tx = Math.floor(fx / TILE), ty = Math.floor((fy - 1) / TILE);
+      for (let dy = -1; dy <= 1; dy++) {
+        const idx = (ty + dy) * this.level.w + tx;
+        if (this.level.tiles[idx] === T.JUMP_PAD) this.padHits.set(idx, this.time);
+      }
+      this.burst(fx, fy, 8, themeInfo(this.theme).accent, { spread: 1.4, up: 1.8, life: 22, kind: 2 });
+      if (near && !this.muted) audio.play('pad', { vol: loud, pan });
+    }
+    if (ev & EV_DIE) {
+      a.flash = 1;
+      this.burst(fx, fy - 6, 18, body.base, { spread: 2.6, up: 2.2, life: 34, g: 0.12 });
+      this.burst(fx, fy - 6, 6, '#f2f5fa', { spread: 2, up: 1.5, life: 20, kind: 2 });
+      if (a.self) { this.shake(3, 0.22); this.flash('#ff6475', 0.12); }
+      if (near && !this.muted) audio.play('die', { vol: loud, pan });
+    }
+    if (ev & EV_RESPAWN) {
+      this.ring(fx, fy - 6, body.light);
+      a.sx = 0.6; a.sy = 1.4;
+      if (a.self) audio.play('respawn', { vol: 0.8 });
+    }
+    if (ev & EV_CHECKPOINT) {
+      if (a.self) {
+        this.burst(fx, fy - 8, 10, '#58e6a5', { spread: 1.5, up: 1.6, life: 26, kind: 2 });
+        audio.play('checkpoint');
+      }
+    }
+    if (ev & EV_FINISH) {
+      a.sx = 0.7; a.sy = 1.3;
+      this.confetti(fx, fy - 10, a.self ? 40 : 14);
+      if (a.self) { this.flash('#ffffff', 0.18); this.shake(2, 0.15); }
+      else if (near && !this.muted) audio.play('finish', { vol: 0.4, pan });
+    }
+  }
+
+  // ---------------------------------------------------------------- effects
+
+  shake(mag: number, dur: number) {
+    if (!settings.get().shake) return;
+    if (mag >= this.shakeMag || this.shakeT <= 0) { this.shakeMag = mag; this.shakeT = dur; }
+  }
+
+  flash(color: string, dur: number) {
+    if (!settings.get().flash) return;
+    this.flashColor = color;
+    this.flashT = dur;
+  }
+
+  private spawn(p: Particle) {
+    if (this.particles.length > 600) this.particles.shift();
+    this.particles.push(p);
+  }
+
+  burst(x: number, y: number, n: number, color: string, o: { spread?: number; up?: number; life?: number; g?: number; kind?: 0 | 1 | 2; side?: boolean } = {}) {
+    const spread = o.spread ?? 1, up = o.up ?? 1, life = o.life ?? 20;
+    for (let i = 0; i < n; i++) {
+      const vx = o.side ? (i % 2 ? 1 : -1) * (0.4 + Math.random() * spread) : (Math.random() - 0.5) * 2 * spread;
+      this.spawn({ x, y, vx, vy: -Math.random() * up, life: life * (0.6 + Math.random() * 0.5), max: life, color, size: Math.random() < 0.3 ? 2 : 1, g: o.g ?? 0.05, drag: 0.94, kind: o.kind ?? 0 });
+    }
+  }
+
+  ring(x: number, y: number, color: string) {
+    this.spawn({ x, y, vx: 0, vy: 0, life: 14, max: 14, color, size: 1, g: 0, drag: 1, kind: 1 });
+  }
+
+  confetti(x: number, y: number, n: number) {
+    const cols = ['#55ddf5', '#ffd65c', '#58e6a5', '#ff6475', '#f2f5fa', '#a77bff'];
+    for (let i = 0; i < n; i++) {
+      this.spawn({ x, y, vx: (Math.random() - 0.5) * 4, vy: -1.5 - Math.random() * 3, life: 50 + Math.random() * 30, max: 80, color: cols[i % cols.length], size: Math.random() < 0.5 ? 2 : 1, g: 0.08, drag: 0.97, kind: 0 });
+    }
+  }
+
+  private trail(a: Actor) {
+    const t = a.look.trail;
+    if (t === 't_none' || a.dead) return;
+    if (Math.abs(a.vx) < 1.2 && a.grounded) return;
+    a.trailT++;
+    if (a.trailT % 3) return;
+    const x = a.x + PHYS.W / 2 - a.face * 4, y = a.y + PHYS.H - 3 - Math.random() * 6;
+    switch (t) {
+      case 't_spark': this.spawn({ x, y, vx: -a.face * 0.2, vy: -0.2, life: 18, max: 18, color: Math.random() < 0.5 ? '#fff2b0' : '#ffffff', size: 1, g: 0, drag: 0.95, kind: 2 }); break;
+      case 't_leaf': this.spawn({ x, y, vx: -a.face * 0.4, vy: -0.3, life: 30, max: 30, color: Math.random() < 0.5 ? '#58e6a5' : '#a8e868', size: 2, g: 0.02, drag: 0.96, kind: 0 }); break;
+      case 't_bubble': this.spawn({ x, y, vx: -a.face * 0.2, vy: -0.4, life: 26, max: 26, color: '#b4f4ff', size: 3, g: -0.005, drag: 0.98, kind: 1 }); break;
+      case 't_flame': this.spawn({ x, y, vx: -a.face * 0.3, vy: -0.6, life: 16, max: 16, color: Math.random() < 0.5 ? '#ff9a3d' : '#ff6475', size: 2, g: -0.02, drag: 0.95, kind: 0 }); break;
+      case 't_rainbow': {
+        const hues = ['#ff6475', '#ff9a3d', '#ffd65c', '#58e6a5', '#55ddf5', '#a77bff'];
+        this.spawn({ x, y: a.y + PHYS.H - 6, vx: -a.face * 0.1, vy: 0, life: 20, max: 20, color: hues[Math.floor(this.time * 12) % hues.length], size: 2, g: 0, drag: 0.9, kind: 0 });
+        break;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- per-frame update
+
+  /** Advance visual state by dt seconds. */
+  update(dt: number) {
+    this.time += dt;
+    const k = Math.min(1, dt * 60);
+    for (const a of this.actors.values()) {
+      a.sx += (1 - a.sx) * Math.min(1, 0.22 * k);
+      a.sy += (1 - a.sy) * Math.min(1, 0.22 * k);
+      if (a.flash > 0) a.flash = Math.max(0, a.flash - dt * 4);
+      // animation
+      let anim: CharAnim;
+      if (a.dead) anim = 'dead';
+      else if (a.finished && a.grounded) anim = 'win';
+      else if (!a.grounded) anim = a.vy < 0 ? 'jump' : 'fall';
+      else if (Math.abs(a.vx) > 0.25) anim = 'run';
+      else anim = 'idle';
+      if (anim !== a.anim) { a.anim = anim; a.animT = 0; }
+      const speedMul = anim === 'run' ? 0.55 + Math.abs(a.vx) / PHYS.MAX_RUN * 0.6 : 1;
+      a.animT += dt * speedMul;
+      // afterimages at high speed
+      a.ghostT += dt;
+      const fast = Math.abs(a.vx) > PHYS.MAX_RUN * 0.92 || a.vy < -6;
+      if (fast && !a.dead && a.ghostT > 0.05 && settings.get().afterimage) {
+        a.ghostT = 0;
+        a.ghosts.push({ x: a.x, y: a.y, f: this.frameOf(a), flip: a.face < 0, life: 1 });
+        if (a.ghosts.length > 4) a.ghosts.shift();
+      }
+      for (const g of a.ghosts) g.life -= dt * 5;
+      a.ghosts = a.ghosts.filter((g) => g.life > 0);
+      for (let i = 0; i < Math.round(k); i++) this.trail(a);
+    }
+    for (const p of this.particles) {
+      p.vy += p.g * k;
+      p.vx *= Math.pow(p.drag, k);
+      p.vy *= Math.pow(p.drag, k);
+      p.x += p.vx * k;
+      p.y += p.vy * k;
+      p.life -= k;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    if (this.shakeT > 0) this.shakeT -= dt;
+    if (this.flashT > 0) this.flashT -= dt;
+    this.updateCamera(dt);
+  }
+
+  private updateCamera(dt: number) {
+    const a = this.follow ? this.actors.get(this.follow) : null;
+    if (!a) return;
+    const look = Math.max(-1, Math.min(1, a.vx / PHYS.MAX_RUN)) * this.vw * 0.12;
+    const tx = a.x + PHYS.W / 2 - this.vw * 0.42 + look;
+    const ty = a.y + PHYS.H / 2 - this.vh * 0.55;
+    const k = 1 - Math.pow(0.0009, dt);
+    const ky = 1 - Math.pow(a.grounded || a.vy > 3 ? 0.002 : 0.08, dt);
+    this.camX += (tx - this.camX) * k;
+    this.camY += (ty - this.camY) * ky;
+    this.clampCamera();
+  }
+
+  clampCamera() {
+    const maxX = Math.max(0, this.level.pxW - this.vw);
+    const maxY = Math.max(0, this.level.pxH + 8 - this.vh);
+    this.camX = Math.max(0, Math.min(maxX, this.camX));
+    this.camY = Math.max(Math.min(0, this.level.pxH - this.vh), Math.min(maxY, this.camY));
+  }
+
+  snapCamera() {
+    const a = this.follow ? this.actors.get(this.follow) : null;
+    if (!a) return;
+    this.camX = a.x + PHYS.W / 2 - this.vw * 0.42;
+    this.camY = a.y + PHYS.H / 2 - this.vh * 0.55;
+    this.clampCamera();
+  }
+
+  private frameOf(a: Actor): HTMLCanvasElement {
+    const n = CHAR_ANIM_FRAMES[a.anim];
+    const f = a.anim === 'jump' || a.anim === 'fall' ? Math.min(n - 1, Math.floor(a.animT * CHAR_ANIM_FPS[a.anim])) : Math.floor(a.animT * CHAR_ANIM_FPS[a.anim]) % n;
+    return getCharFrame(a.look, a.anim, f);
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  private chunk(cx: number, cy: number): HTMLCanvasElement {
+    const key = `${cx},${cy}`;
+    let c = this.chunks.get(key);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = CHUNK * TILE;
+    c.height = CHUNK * TILE;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    const L = this.level;
+    const get = (x: number, y: number) => L.get(x, y);
+    for (let ty = cy * CHUNK; ty < Math.min(L.h, (cy + 1) * CHUNK); ty++) {
+      for (let tx = cx * CHUNK; tx < Math.min(L.w, (cx + 1) * CHUNK); tx++) {
+        const t = L.tiles[ty * L.w + tx];
+        if (!t || t === T.CHECKPOINT || t === T.FINISH || t === T.JUMP_PAD) continue;
+        const mask = computeMask(get, L.w, L.h, tx, ty);
+        const variant = ((tx * 73856093) ^ (ty * 19349663)) & 255;
+        const spr = getTileSprite(this.theme, t, mask, variant);
+        if (spr) g.drawImage(spr, (tx - cx * CHUNK) * TILE + (16 - spr.width) / 2, (ty - cy * CHUNK) * TILE + 16 - spr.height);
+      }
+    }
+    this.chunks.set(key, c);
+    return c;
+  }
+
+  /** Render a frame. `extra` lets editors draw overlays in world space. */
+  render(extra?: (ctx: CanvasRenderingContext2D, camX: number, camY: number) => void) {
+    const ctx = this.bctx;
+    let sx = 0, sy = 0;
+    if (this.shakeT > 0) {
+      const m = this.shakeMag * Math.min(1, this.shakeT * 8);
+      sx = Math.round((Math.random() * 2 - 1) * m);
+      sy = Math.round((Math.random() * 2 - 1) * m);
+    }
+    const cx = Math.round(this.camX) + sx, cy = Math.round(this.camY) + sy;
+    drawBackground(ctx, this.theme, cx, cy, this.vw, this.vh, this.time);
+
+    // tiles
+    const L = this.level;
+    const c0 = Math.floor(cx / (CHUNK * TILE)), c1 = Math.floor((cx + this.vw) / (CHUNK * TILE));
+    const r0 = Math.floor(cy / (CHUNK * TILE)), r1 = Math.floor((cy + this.vh) / (CHUNK * TILE));
+    for (let ccy = Math.max(0, r0); ccy <= r1; ccy++) {
+      for (let ccx = Math.max(0, c0); ccx <= c1; ccx++) {
+        if (ccx * CHUNK >= L.w || ccy * CHUNK >= L.h) continue;
+        ctx.drawImage(this.chunk(ccx, ccy), ccx * CHUNK * TILE - cx, ccy * CHUNK * TILE - cy);
+      }
+    }
+    // animated tiles in view
+    const tx0 = Math.max(0, Math.floor(cx / TILE)), tx1 = Math.min(L.w - 1, Math.floor((cx + this.vw) / TILE));
+    const ty0 = Math.max(0, Math.floor(cy / TILE)), ty1 = Math.min(L.h - 1, Math.floor((cy + this.vh) / TILE));
+    const fframe = Math.floor(this.time * 10);
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const idx = ty * L.w + tx;
+        const t = L.tiles[idx];
+        if (t === T.FINISH) ctx.drawImage(getFinishSprite(fframe + ty), tx * TILE - cx, ty * TILE - cy);
+        else if (t === T.CHECKPOINT) {
+          const active = idx === this.activeCheckpoint;
+          const spr = getCheckpointSprite(this.theme, active, Math.floor(this.time * 8));
+          ctx.drawImage(spr, tx * TILE - cx, (ty + 1) * TILE - spr.height - cy);
+        } else if (t === T.JUMP_PAD) {
+          const hit = this.padHits.get(idx);
+          const age = hit === undefined ? 1 : this.time - hit;
+          const sq = age < 0.25 ? 1 - age / 0.25 : 0;
+          ctx.drawImage(getPadSprite(this.theme, sq), tx * TILE - cx, ty * TILE - cy);
+        }
+      }
+    }
+    // movers
+    for (const m of L.movers) {
+      const p = moverPos(m, this.tick);
+      const x = Math.round(p.x) - cx, y = Math.round(p.y) - cy;
+      if (x > this.vw || x + m.w * TILE < 0 || y > this.vh + 16 || y < -16) continue;
+      drawMover(ctx, this.theme, x, y, m.w);
+    }
+
+    // actors: others first, self on top
+    const list = [...this.actors.values()].sort((a, b) => Number(a.self) - Number(b.self));
+    for (const a of list) this.drawActor(ctx, a, cx, cy);
+
+    // particles
+    for (const p of this.particles) {
+      const a = Math.max(0, Math.min(1, p.life / (p.max * 0.5)));
+      if (a <= 0) continue;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      const x = Math.round(p.x) - cx, y = Math.round(p.y) - cy;
+      if (p.kind === 1) {
+        const r = Math.round((1 - p.life / p.max) * 10 + (p.size > 1 ? 1 : 2));
+        ctx.fillRect(x - r, y, 1, 1); ctx.fillRect(x + r, y, 1, 1); ctx.fillRect(x, y - r, 1, 1); ctx.fillRect(x, y + r, 1, 1);
+        const d = Math.round(r * 0.7);
+        ctx.fillRect(x - d, y - d, 1, 1); ctx.fillRect(x + d, y - d, 1, 1); ctx.fillRect(x - d, y + d, 1, 1); ctx.fillRect(x + d, y + d, 1, 1);
+      } else if (p.kind === 2) {
+        ctx.fillRect(x, y, 1, 1);
+        if (p.life > p.max * 0.5) { ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); }
+      } else ctx.fillRect(x, y, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+
+    if (this.showNames) for (const a of list) this.drawName(ctx, a, cx, cy);
+    extra?.(ctx, cx, cy);
+
+    if (this.flashT > 0) {
+      ctx.globalAlpha = Math.min(0.35, this.flashT * 2);
+      ctx.fillStyle = this.flashColor;
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      ctx.globalAlpha = 1;
+    }
+    this.ctx.drawImage(this.buf, 0, 0, this.vw * this.scale, this.vh * this.scale);
+  }
+
+  private drawActor(ctx: CanvasRenderingContext2D, a: Actor, cx: number, cy: number) {
+    const alpha = a.self ? 1 : 0.62;
+    for (const g of a.ghosts) {
+      ctx.globalAlpha = g.life * 0.3 * alpha;
+      this.blitChar(ctx, g.f, Math.round(g.x + PHYS.W / 2) - cx, Math.round(g.y + PHYS.H) - cy, 1, 1, g.flip);
+    }
+    ctx.globalAlpha = alpha;
+    const f = this.frameOf(a);
+    this.blitChar(ctx, f, Math.round(a.x + PHYS.W / 2) - cx, Math.round(a.y + PHYS.H) - cy, a.sx, a.sy, a.face < 0);
+    if (a.flash > 0) {
+      ctx.globalAlpha = a.flash;
+      ctx.globalCompositeOperation = 'lighter';
+      this.blitChar(ctx, f, Math.round(a.x + PHYS.W / 2) - cx, Math.round(a.y + PHYS.H) - cy, a.sx, a.sy, a.face < 0);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Draw a character frame with feet anchored at (fx, fy) and integer-rounded squash/stretch. */
+  private blitChar(ctx: CanvasRenderingContext2D, f: HTMLCanvasElement, fx: number, fy: number, sx: number, sy: number, flip: boolean) {
+    const w = Math.max(8, Math.round(CHAR_W * sx));
+    const h = Math.max(8, Math.round(CHAR_H * sy));
+    const x = fx - Math.round(w / 2);
+    const y = fy - h;
+    if (flip) {
+      ctx.save();
+      ctx.translate(x + w, y);
+      ctx.scale(-1, 1);
+      ctx.drawImage(f, 0, 0, w, h);
+      ctx.restore();
+    } else ctx.drawImage(f, x, y, w, h);
+  }
+
+  private drawName(ctx: CanvasRenderingContext2D, a: Actor, cx: number, cy: number) {
+    if (a.self && this.actors.size === 1) return;
+    const x = Math.round(a.x + PHYS.W / 2) - cx;
+    const y = Math.round(a.y) - cy - 14;
+    if (x < -40 || x > this.vw + 40 || y < -10 || y > this.vh + 10) return;
+    ctx.font = '8px Galmuri7, monospace';
+    ctx.textBaseline = 'top';
+    const label = a.rank ? `${a.rank}등 ${a.name}` : a.name;
+    const w = Math.ceil(ctx.measureText(label).width) + 4;
+    ctx.globalAlpha = a.self ? 0.9 : 0.75;
+    ctx.fillStyle = '#101522';
+    ctx.fillRect(x - Math.round(w / 2), y - 1, w, 9);
+    ctx.fillStyle = a.self ? '#ffd65c' : '#f2f5fa';
+    ctx.fillText(label, x - Math.round(w / 2) + 2, y);
+    ctx.globalAlpha = 1;
+  }
+
+  /** World coordinates of a client-space point (for editors). */
+  toWorld(clientX: number, clientY: number): { x: number; y: number } {
+    const r = this.canvas.getBoundingClientRect();
+    const px = ((clientX - r.left) / r.width) * this.vw;
+    const py = ((clientY - r.top) / r.height) * this.vh;
+    return { x: px + Math.round(this.camX), y: py + Math.round(this.camY) };
+  }
+}
+
+export function isDeco(id: number) { return IS_DECO[id] === 1; }

@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from 'react';
+import { TopBar, Btn, Icon, Diff, Avatar, MapThumb, Modal } from '../common.tsx';
+import { useApp, go, toast, leaveRoom } from '../../state/app.ts';
+import { net } from '../../net/socket.ts';
+import { MapPicker } from './Lobby.tsx';
+import { ResultsTable } from './Race.tsx';
+import { THEME_NAMES, DIFFICULTY_NAMES } from '../../../shared/tiles.ts';
+import { audio } from '../../game/audio/audio.ts';
+import type { MapMode } from '../../../shared/protocol.ts';
+
+function SettingsModal({ onClose }: { onClose: () => void }) {
+  const room = useApp((s) => s.room)!;
+  const [name, setName] = useState(room.name);
+  const [pw, setPw] = useState('');
+  const [locked, setLocked] = useState(room.locked);
+  const [max, setMax] = useState(room.maxPlayers);
+  const [mode, setMode] = useState<MapMode>(room.mapMode);
+  const save = async () => {
+    const r = await net.call('room:settings', { name, password: locked ? (pw || undefined) : '', maxPlayers: max, mapMode: mode });
+    if (!r.ok) toast(r.error ?? '변경하지 못했어요.', 'bad');
+    else onClose();
+  };
+  return (
+    <Modal title="방 설정" icon="settings" onClose={onClose} width={480} foot={<><Btn onClick={onClose}>취소</Btn><Btn variant="primary" onClick={save} disabled={locked && !room.locked && !pw}>저장</Btn></>}>
+      <div className="col" style={{ gap: 12 }}>
+        <div className="field"><label>방 이름</label><input className="input" maxLength={24} value={name} onChange={(e) => setName(e.target.value)} /></div>
+        <div className="field">
+          <label>공개 설정</label>
+          <div className="row">
+            <div className="seg"><Btn size="sm" on={!locked} onClick={() => setLocked(false)}>공개</Btn><Btn size="sm" on={locked} onClick={() => setLocked(true)} icon="lock">비밀번호</Btn></div>
+            {locked && <input className="input grow" maxLength={16} placeholder={room.locked ? '바꿀 때만 입력' : '비밀번호'} value={pw} onChange={(e) => setPw(e.target.value)} />}
+          </div>
+        </div>
+        <div className="field"><label>최대 인원</label><div className="seg">{[2, 3, 4, 5, 6, 7, 8].map((n) => <Btn key={n} size="sm" on={max === n} disabled={n < room.members.length} onClick={() => setMax(n)}>{n}명</Btn>)}</div></div>
+        <div className="field"><label>맵 선택 방식</label><div className="seg"><Btn size="sm" on={mode === 'host'} onClick={() => setMode('host')}>방장이 선택</Btn><Btn size="sm" on={mode === 'random'} onClick={() => setMode('random')}>매 판 랜덤</Btn></div></div>
+      </div>
+    </Modal>
+  );
+}
+
+export function RoomScreen() {
+  const room = useApp((s) => s.room);
+  const chat = useApp((s) => s.chat);
+  const me = useApp((s) => s.me);
+  const conn = useApp((s) => s.conn);
+  const [text, setText] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [showResult, setShowResult] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
+  const prevCount = useRef(0);
+
+  useEffect(() => { audio.music('menu'); }, []);
+  useEffect(() => {
+    if (sessionStorage.getItem('br.pickMap') && room && me && room.hostId === me.profile.id) setPicking(true);
+    sessionStorage.removeItem('br.pickMap');
+  }, []);
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [chat.length]);
+  useEffect(() => {
+    if (!room) return;
+    const n = room.members.length;
+    if (prevCount.current && n > prevCount.current) audio.play('join');
+    else if (prevCount.current && n < prevCount.current) audio.play('leave');
+    prevCount.current = n;
+  }, [room?.members.length]);
+
+  useEffect(() => {
+    if (!room && conn === 'online') go({ name: 'lobby' }, { replace: true });
+  }, [room, conn]);
+  if (!room || !me) return <div className="screen"><TopBar title="대기실" /><div className="empty">방 정보를 불러오는 중...</div></div>;
+
+  const myId = me.profile.id;
+  const isHost = room.hostId === myId;
+  const mine = room.members.find((m) => m.id === myId);
+  const others = room.members.filter((m) => !m.host && m.connected);
+  const allReady = others.every((m) => m.ready);
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    net.emit('room:chat', t);
+    setText('');
+  };
+  const call = async (ev: string, ...args: unknown[]) => {
+    const r = await net.call(ev, ...args);
+    if (!r.ok) toast(r.error ?? '실패했어요.', 'bad');
+    return r.ok;
+  };
+
+  const slots = Array.from({ length: 8 }, (_, i) => room.members[i] ?? null);
+
+  return (
+    <div className="screen">
+      <TopBar title={<span className="row" style={{ gap: 8 }}><span className="muted" style={{ fontFamily: 'var(--f-mono)' }}>{String(room.id).padStart(3, '0')}</span>{room.locked && <Icon name="lock" tint="#ffd65c" />}{room.name}</span>} icon="door"
+        onBack={() => { leaveRoom(); go({ name: 'lobby' }, { replace: true }); }}
+        right={isHost ? <Btn size="sm" icon="settings" onClick={() => setEditing(true)}>방 설정</Btn> : undefined} />
+      <div className="room">
+        <div className="px row" style={{ padding: 10, gap: 14, alignItems: 'stretch' }}>
+          <div style={{ width: 220, flexShrink: 0 }}><MapThumb map={room.map} className="thumb" /></div>
+          <div className="col grow" style={{ gap: 4, justifyContent: 'center' }}>
+            <div className="small muted">{room.mapMode === 'random' ? '랜덤 맵 (시작할 때 결정)' : '선택된 맵'}</div>
+            <div style={{ fontFamily: 'var(--f-big)', fontSize: 17 }}>{room.mapMode === 'random' ? '? ? ?' : room.map.name}</div>
+            {room.mapMode !== 'random' && <div className="row small muted" style={{ gap: 10, flexWrap: 'wrap' }}>
+              <span>{room.map.authorName}</span>
+              <span className="row" style={{ gap: 4 }}><Diff d={room.map.difficulty} />{DIFFICULTY_NAMES[room.map.difficulty]}</span>
+              <span>{THEME_NAMES[room.map.theme]}</span>
+              {room.map.airJumps > 0 && <span className="gold">공중 점프</span>}
+            </div>}
+          </div>
+          <div className="col" style={{ justifyContent: 'center', gap: 6 }}>
+            {isHost && <Btn icon="maps" onClick={() => setPicking(true)}>맵 변경</Btn>}
+            {room.lastResult && <Btn size="sm" icon="trophy" onClick={() => setShowResult(true)}>지난 결과</Btn>}
+          </div>
+        </div>
+        <div className="chat px" style={{ gridRow: '1 / 3', gridColumn: 2 }}>
+          <div className="modal-head" style={{ fontSize: 13 }}><Icon name="chat" />채팅</div>
+          <div className="chat-log" ref={logRef}>
+            {chat.map((m, i) => (
+              <div key={m.id + ':' + i} className={m.from ? (m.fromId === myId ? 'me' : '') : 'sys'}>
+                {m.from ? <><span className="who">{m.from}</span> <span style={{ userSelect: 'text' }}>{m.text}</span></> : <>· {m.text}</>}
+              </div>
+            ))}
+          </div>
+          <form className="chat-form" onSubmit={(e) => { e.preventDefault(); send(); }}>
+            <input className="input grow" maxLength={120} value={text} onChange={(e) => setText(e.target.value)} placeholder="메시지 입력 (Enter)" />
+            <Btn icon="chat" type="submit" aria-label="보내기" sfx={null} />
+          </form>
+        </div>
+        <div className="col" style={{ minHeight: 0, gap: 12 }}>
+          <div className="slots">
+            {slots.map((m, i) => {
+              if (i >= room.maxPlayers) return <div key={i} className="px slot empty"><Icon name="lock" tint="#66748e" /></div>;
+              if (!m) return <div key={i} className="px slot empty">빈 자리</div>;
+              return (
+                <div key={m.id} className={'px slot' + (m.ready ? ' ready' : '')}>
+                  {m.host && <span className="crown"><Icon name="crown" /></span>}
+                  <span className="lv">Lv.{m.level}</span>
+                  <Avatar look={m.look} scale={3} animate={m.ready} anim={m.ready ? 'win' : 'idle'} />
+                  <span className={'nick ell' + (m.id === myId ? ' gold' : '')}>{m.nickname}</span>
+                  {!m.connected ? <span className="state dc">연결 끊김</span> : m.host ? <span className="state h">방장</span> : m.ready ? <span className="state r">준비 완료</span> : <span className="state w">대기 중</span>}
+                  {isHost && m.id !== myId && (
+                    <span className="actions">
+                      <Btn size="sm" icon="crown" title="방장 위임" onClick={() => call('room:host', m.id)} />
+                      <Btn size="sm" variant="danger" icon="kick" title="강퇴" onClick={() => call('room:kick', m.id)} />
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="row" style={{ marginTop: 'auto' }}>
+            <Btn icon="back" onClick={() => { leaveRoom(); go({ name: 'lobby' }, { replace: true }); }}>나가기</Btn>
+            <div className="grow small muted">{room.members.length}/{room.maxPlayers}명 · {isHost ? (allReady ? '모두 준비됐어요. 시작하세요!' : '모든 플레이어가 준비하면 시작할 수 있어요.') : '준비 버튼을 누르고 방장을 기다려요.'}</div>
+            {isHost
+              ? <Btn variant="primary" size="lg" icon="flag" disabled={!allReady || conn !== 'online'} onClick={() => call('room:start')} sfx="go">게임 시작</Btn>
+              : <Btn variant={mine?.ready ? 'good' : 'gold'} size="lg" icon="ready" onClick={() => call('room:ready', !mine?.ready)} sfx="ready">{mine?.ready ? '준비 완료!' : '준비'}</Btn>}
+          </div>
+        </div>
+      </div>
+      {picking && <MapPicker value={room.map.id} onClose={() => setPicking(false)} onPick={async (m) => { if (await call('room:setMap', m.id)) setPicking(false); }} />}
+      {editing && <SettingsModal onClose={() => setEditing(false)} />}
+      {showResult && room.lastResult && (
+        <Modal title={`지난 결과 · ${room.lastResult.mapName}`} icon="trophy" onClose={() => setShowResult(false)} width={760}>
+          <ResultsTable result={room.lastResult} myId={myId} />
+        </Modal>
+      )}
+    </div>
+  );
+}

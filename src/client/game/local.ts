@@ -1,0 +1,125 @@
+// Single-player run (solo time attack and editor test play): fixed 60 Hz simulation with an
+// input recording, so the server can verify a clear by replaying the exact same inputs.
+import { Level } from '../../shared/map.ts';
+import {
+  spawnState, step, encodeInputs, TICK_MS, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT, EV_DIE, type PlayerState,
+} from '../../shared/physics.ts';
+import type { Look } from '../../shared/cosmetics.ts';
+import { GameView, type Actor } from './view.ts';
+import { Input } from './input.ts';
+import { audio } from './audio/audio.ts';
+
+export interface RunStats {
+  ticks: number;
+  deaths: number;
+  jumps: number;
+  pads: number;
+  checkpoints: number;
+}
+
+export interface LocalRunOpts {
+  airJumps: number;
+  look: Look;
+  name: string;
+  countdown: boolean;
+  /** Start position override (editor "test from here"); disables recording validity. */
+  startAt?: { x: number; y: number } | null;
+  onFinish: (r: { inputs: string; ticks: number; stats: RunStats; valid: boolean }) => void;
+}
+
+export class LocalRun {
+  readonly view: GameView;
+  readonly level: Level;
+  readonly input = new Input();
+  private opts: LocalRunOpts;
+  state!: PlayerState;
+  private actor!: Actor;
+  private prev = { x: 0, y: 0 };
+  private acc = 0;
+  tick = 0;
+  /** -ms before go during countdown */
+  countdownLeft = 0;
+  private lastCount = 4;
+  private rec: number[] = [];
+  finished = false;
+  paused = false;
+  stats: RunStats = { ticks: 0, deaths: 0, jumps: 0, pads: 0, checkpoints: 0 };
+
+  constructor(view: GameView, level: Level, opts: LocalRunOpts) {
+    this.view = view;
+    this.level = level;
+    this.opts = opts;
+    this.input.attach();
+    this.reset();
+  }
+
+  destroy() { this.input.detach(); }
+
+  reset() {
+    this.state = spawnState(this.level);
+    this.state.airJumps = this.opts.airJumps;
+    if (this.opts.startAt) {
+      this.state.x = this.opts.startAt.x - 5;
+      this.state.y = this.opts.startAt.y - 13;
+      this.state.cpX = this.opts.startAt.x;
+      this.state.cpY = this.opts.startAt.y;
+    }
+    this.view.actors.clear();
+    this.actor = this.view.addActor('self', this.opts.look, this.opts.name, true);
+    this.view.follow = 'self';
+    this.view.activeCheckpoint = -1;
+    this.tick = 0;
+    this.acc = 0;
+    this.rec = [];
+    this.finished = false;
+    this.stats = { ticks: 0, deaths: 0, jumps: 0, pads: 0, checkpoints: 0 };
+    this.countdownLeft = this.opts.countdown ? 2400 : 0;
+    this.lastCount = 4;
+    this.sync(1);
+    this.view.snapCamera();
+  }
+
+  private sync(alpha: number) {
+    const s = this.state, a = this.actor;
+    a.x = this.prev.x + (s.x - this.prev.x) * alpha;
+    a.y = this.prev.y + (s.y - this.prev.y) * alpha;
+    a.vx = s.vx; a.vy = s.vy; a.grounded = s.grounded; a.face = s.face; a.dead = s.dead > 0; a.finished = s.finished;
+  }
+
+  frame(dt: number) {
+    if (this.paused) return;
+    if (this.countdownLeft > 0) {
+      this.countdownLeft -= dt * 1000;
+      const n = Math.ceil(this.countdownLeft / 800);
+      if (n !== this.lastCount && n > 0 && n <= 3) { audio.play('count'); this.lastCount = n; }
+      if (this.countdownLeft <= 0) { audio.play('go'); this.lastCount = 0; }
+      this.view.tick = 0;
+      return;
+    }
+    this.acc += Math.min(0.1, dt) * 1000;
+    while (this.acc >= TICK_MS) {
+      this.acc -= TICK_MS;
+      this.prev = { x: this.state.x, y: this.state.y };
+      const bits = this.finished ? 0 : this.input.bits();
+      if (!this.finished) this.rec.push(bits);
+      const ev = step(this.level, this.state, bits, this.tick, this.opts.airJumps);
+      this.tick++;
+      this.view.tick = this.tick;
+      if (!this.finished) this.stats.ticks = this.tick;
+      if (ev & (EV_JUMP | EV_AIRJUMP)) this.stats.jumps++;
+      if (ev & EV_PAD) this.stats.pads++;
+      if (ev & EV_CHECKPOINT) { this.stats.checkpoints++; this.view.activeCheckpoint = this.state.cpTile; }
+      if (ev & EV_DIE) this.stats.deaths++;
+      this.actor.vy = this.state.vy;
+      this.view.events(this.actor, ev);
+      if ((ev & EV_FINISH) && !this.finished) {
+        this.finished = true;
+        audio.play('win');
+        this.opts.onFinish({ inputs: encodeInputs(this.rec), ticks: this.tick, stats: { ...this.stats }, valid: !this.opts.startAt });
+      }
+    }
+    this.sync(this.acc / TICK_MS);
+  }
+
+  elapsedMs() { return this.stats.ticks * TICK_MS; }
+}

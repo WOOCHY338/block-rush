@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>BLOCK RUSH - audio test</title>
+  <style>
+    body { background:#101522; color:#F2F5FA; font:13px/1.4 monospace; margin:16px; }
+    h2 { font-size:13px; color:#9EADC4; margin:16px 0 6px; text-transform:uppercase; }
+    button { background:#23334D; color:#F2F5FA; border:1px solid #55DDF5; padding:4px 8px; margin:2px; font:inherit; cursor:pointer; }
+    button:hover { background:#19243A; }
+    label { display:inline-block; width:200px; }
+    pre { background:#19243A; padding:8px; white-space:pre-wrap; }
+    table { border-collapse:collapse; } td, th { border:1px solid #23334D; padding:2px 6px; text-align:right; }
+    .bad { color:#FF6475; } .ok { color:#58E6A5; }
+  </style>
+</head>
+<body>
+  <button id="unlock">unlock()</button> <span id="state"></span>
+  <h2>SFX</h2><div id="sfx"></div>
+  <div>pitch <input id="pitch" type="range" min="0.5" max="2" step="0.05" value="1" /> pan <input id="pan" type="range" min="-1" max="1" step="0.1" value="0" /> vol <input id="svol" type="range" min="0" max="1" step="0.05" value="1" />
+    <button id="spam">spam place x40 (rate limit)</button></div>
+  <h2>Music</h2><div id="music"></div>
+  <h2>Volumes</h2><div id="vols"></div>
+  <h2>Scheduler stats</h2><pre id="stats"></pre>
+  <h2>Offline analysis</h2><button id="anSfx">analyse all sfx</button> <button id="anMus">analyse all music (6s)</button>
+  <div id="analysis"></div>
+  <h2>Errors</h2><pre id="errors">none</pre>
+  <script type="module" src="./audio-test.ts"></script>
+</body>
+</html>

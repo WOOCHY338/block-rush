@@ -1,0 +1,49 @@
+// Keyboard + touch input, sampled once per simulation tick.
+import { IN_LEFT, IN_RIGHT, IN_JUMP } from '../../shared/physics.ts';
+
+const LEFT = new Set(['ArrowLeft', 'KeyA']);
+const RIGHT = new Set(['ArrowRight', 'KeyD']);
+const JUMP = new Set(['Space', 'KeyW', 'ArrowUp', 'KeyK', 'KeyZ']);
+
+export class Input {
+  private keys = new Set<string>();
+  touch = 0;
+  private onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    const code = e.code;
+    if (LEFT.has(code) || RIGHT.has(code) || JUMP.has(code)) {
+      e.preventDefault();
+      if (e.type === 'keydown') this.keys.add(code);
+      else this.keys.delete(code);
+    }
+  };
+  private onBlur = () => { this.keys.clear(); this.touch = 0; };
+
+  attach() {
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', this.onKey);
+    window.addEventListener('blur', this.onBlur);
+  }
+
+  detach() {
+    window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('keyup', this.onKey);
+    window.removeEventListener('blur', this.onBlur);
+    this.keys.clear();
+  }
+
+  bits(): number {
+    let b = this.touch;
+    for (const k of this.keys) {
+      if (LEFT.has(k)) b |= IN_LEFT;
+      else if (RIGHT.has(k)) b |= IN_RIGHT;
+      else if (JUMP.has(k)) b |= IN_JUMP;
+    }
+    // opposite directions cancel
+    if ((b & IN_LEFT) && (b & IN_RIGHT)) b &= ~(IN_LEFT | IN_RIGHT);
+    return b;
+  }
+}
+
+export const isTouchDevice = () => typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0) && matchMedia('(pointer: coarse)').matches;
