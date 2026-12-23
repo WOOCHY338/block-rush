@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { GameView } from '../../game/view.ts';
 import type { Input } from '../../game/input.ts';
 import { isTouchDevice } from '../../game/input.ts';
-import { IN_LEFT, IN_RIGHT, IN_JUMP } from '../../../shared/physics.ts';
+import { IN_LEFT, IN_RIGHT, IN_JUMP, IN_DASH } from '../../../shared/physics.ts';
 import { settings } from '../../state/settings.ts';
 import { Icon } from '../common.tsx';
 
@@ -71,7 +71,10 @@ export function TouchControls({ input }: { input: Input }) {
         <div className={'pad' + (bits & IN_LEFT ? ' on' : '')} {...bind(IN_LEFT)}><Icon name="back" scale={3} /></div>
         <div className={'pad' + (bits & IN_RIGHT ? ' on' : '')} {...bind(IN_RIGHT)} style={{ transform: 'scaleX(-1)' }}><Icon name="back" scale={3} /></div>
       </div>
-      <div className={'pad' + (bits & IN_JUMP ? ' on' : '')} {...bind(IN_JUMP)} style={{ width: 96, height: 96 }}><Icon name="bolt" scale={3} /></div>
+      <div className="grp">
+        <div className={'pad' + (bits & IN_DASH ? ' on' : '')} {...bind(IN_DASH)} title="러시 대시"><Icon name="dash" scale={3} /></div>
+        <div className={'pad' + (bits & IN_JUMP ? ' on' : '')} {...bind(IN_JUMP)} style={{ width: 96, height: 96 }}><Icon name="bolt" scale={3} /></div>
+      </div>
     </div>
   );
 }

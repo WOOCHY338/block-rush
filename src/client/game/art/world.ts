@@ -1447,6 +1447,9 @@ export function getTileSprite(theme: ThemeId, tileId: number, mask: number, vari
       return startSprite();
     case T.FINISH:
       return getFinishSprite(0);
+    case T.CRUMBLE: case T.CRACKED: case T.SWITCH: case T.SW_RED: case T.SW_BLUE: case T.BEAT_A: case T.BEAT_B:
+    case T.BOOST_R: case T.BOOST_L: case T.CONVEYOR_R: case T.CONVEYOR_L: case T.DASH_ORB: case T.PORTAL_A: case T.PORTAL_B:
+      return getGimmickSprite(theme, tileId, defaultGimmickLook(tileId));
     default: {
       const key = `d|${theme}|${tileId}`;
       const hit = cache.get(key);
@@ -2337,4 +2340,285 @@ export function drawBackground(ctx: CanvasRenderingContext2D, theme: ThemeId, ca
   for (const L of bg.layers) drawLayer(ctx, L, cx, cy, vw, vh, t);
   bg.ambient(ctx, cx, cy, vw, vh, t);
   ctx.imageSmoothingEnabled = prevSmooth;
+}
+
+// ---------------------------------------------------------------------------------------------
+// BLOCK RUSH GIMMICKS
+// Terrain-like gimmicks (crumble, cracked, conveyor) use the theme ramps; "signal" gimmicks
+// (switch, colour blocks, beat blocks, boost, orb, portals) use fixed high-contrast palettes so
+// they read the same in every theme, like hazards do.
+
+/** Visual state for a gimmick tile drawn this frame. */
+export interface GimmickLook {
+  /** Is the tile currently solid / present for the viewed player. */
+  on: boolean;
+  /** Blink warning (beat blocks about to switch, crumble shaking). */
+  warn: boolean;
+  /** Animation frame counter (~10 fps). */
+  frame: number;
+  /** ON/OFF switch state (0 red, 1 blue). */
+  sw: number;
+}
+
+const GIM_OUT = hx('#120c16');
+
+function bevelBlock(b: PB, ramp: number[], out: number): void {
+  // ramp: [dark, mid, light, highlight]
+  b.rect(0, 0, 16, 16, ramp[1]);
+  for (let i = 0; i < 16; i++) {
+    b.set(i, 0, out); b.set(i, 15, out); b.set(0, i, out); b.set(15, i, out);
+  }
+  for (let i = 1; i < 15; i++) { b.set(i, 1, ramp[3]); b.set(1, i, ramp[2]); b.set(i, 14, ramp[0]); b.set(14, i, ramp[0]); }
+  b.set(1, 1, ramp[3]);
+}
+
+function dottedFrame(b: PB, c: number, inset = 1): void {
+  const lo = inset, hi = 15 - inset;
+  for (let i = lo; i <= hi; i++) {
+    if (((i >> 1) & 1) === 0) { b.set(i, lo, c); b.set(i, hi, c); b.set(lo, i, c); b.set(hi, i, c); }
+  }
+}
+
+function crumbleTile(theme: ThemeId, stage: number): HTMLCanvasElement {
+  const P = TP[theme] ?? TP.meadow;
+  const b = new PB(16, 16);
+  const r = rng(seedOf(theme, 31, stage));
+  // a slab of loose, chunky bricks
+  b.rect(0, 0, 16, 16, P.f[2]);
+  for (let i = 0; i < 16; i++) { b.set(i, 1, P.t[2]); b.set(i, 2, P.t[1]); }
+  for (let y = 3; y < 15; y++) for (let x = 1; x < 15; x++) if (r() < 0.18) b.set(x, y, P.f[r() < 0.5 ? 1 : 3]);
+  // mortar joints
+  for (let x = 0; x < 16; x++) { b.set(x, 7, P.f[0]); b.set(x, 11, P.f[0]); }
+  for (const [x, y0, y1] of [[5, 3, 7], [11, 3, 7], [3, 8, 11], [9, 8, 11], [13, 8, 11], [6, 12, 15], [12, 12, 15]] as const) {
+    for (let y = y0; y < y1; y++) b.set(x, y, P.f[0]);
+  }
+  // cracks grow while shaking
+  const crack = stage ? hx('#fff2b0') : P.f[0];
+  const path = stage ? [[4, 3], [5, 4], [6, 5], [6, 6], [7, 8], [8, 9], [8, 10], [9, 12], [10, 13], [11, 3], [10, 5], [11, 6], [12, 9]] : [[4, 3], [5, 4], [6, 5], [11, 9], [12, 10]];
+  for (const [x, y] of path) b.set(x, y, crack);
+  for (let i = 0; i < 16; i++) { b.set(i, 0, P.out); b.set(i, 15, P.out); b.set(0, i, P.out); b.set(15, i, P.out); }
+  // chipped corners
+  b.set(0, 0, 0); b.set(15, 0, 0); b.set(0, 15, 0); b.set(15, 15, 0);
+  return b.toCanvas();
+}
+
+function crackedTile(theme: ThemeId): HTMLCanvasElement {
+  const P = TP[theme] ?? TP.meadow;
+  const b = new PB(16, 16);
+  bevelBlock(b, P.k, P.out);
+  // big zig-zag fracture with a hot rim: "hit me with a dash"
+  const hot = hx('#ffd65c');
+  const dk = P.kSeam;
+  const crack = [[7, 2], [8, 3], [7, 4], [6, 5], [7, 6], [8, 7], [9, 8], [8, 9], [7, 10], [8, 11], [9, 12], [8, 13], [3, 6], [4, 7], [5, 7], [12, 9], [11, 10], [10, 10]];
+  for (const [x, y] of crack) { b.set(x, y, dk); b.set(x + 1, y, hot); }
+  b.set(3, 11, P.k[0]); b.set(12, 4, P.k[0]); b.set(4, 3, P.k[3]);
+  return b.toCanvas();
+}
+
+const SW_RED = [hx('#7a1a2a'), hx('#d8364a'), hx('#ff6475'), hx('#ffb3bb')];
+const SW_BLUE = [hx('#1a3a8a'), hx('#2f6ee0'), hx('#55a8ff'), hx('#bfe0ff')];
+const BEAT_A = [hx('#6a1e78'), hx('#b43ad0'), hx('#e070ff'), hx('#f6c8ff')];
+const BEAT_B = [hx('#145e4a'), hx('#1fa678'), hx('#3fe0a0'), hx('#c0ffe4')];
+
+function colourBlock(ramp: number[], on: boolean, glyph: 'gem' | 'note', alt: boolean): HTMLCanvasElement {
+  const b = new PB(16, 16);
+  if (!on) {
+    dottedFrame(b, ramp[2], 1);
+    if (glyph === 'note') { b.set(7, 6, ramp[1]); b.set(8, 9, ramp[1]); } else { b.set(7, 7, ramp[1]); b.set(8, 8, ramp[1]); }
+    return b.toCanvas();
+  }
+  const r = alt ? [ramp[2], ramp[2], ramp[3], hx('#ffffff')] : ramp;
+  bevelBlock(b, r, GIM_OUT);
+  const ink = alt ? ramp[1] : ramp[3];
+  if (glyph === 'gem') {
+    for (const [x, y] of [[7, 4], [8, 4], [6, 5], [9, 5], [5, 6], [10, 6], [5, 7], [10, 7], [6, 8], [9, 8], [7, 9], [8, 9]]) b.set(x, y, ink);
+    b.rect(7, 6, 2, 2, r[0]);
+  } else {
+    // eighth note
+    for (let y = 4; y <= 9; y++) b.set(9, y, ink);
+    b.set(10, 4, ink); b.set(11, 5, ink); b.set(11, 6, ink);
+    b.rect(6, 9, 3, 2, ink); b.set(7, 11, ink);
+  }
+  return b.toCanvas();
+}
+
+function switchTile(sw: number, bonk: boolean): HTMLCanvasElement {
+  const b = new PB(16, 16);
+  const frame = [hx('#3a4054'), hx('#6c768e'), hx('#a8b2c8'), hx('#e4e8f0')];
+  bevelBlock(b, frame, GIM_OUT);
+  const ramp = sw ? SW_BLUE : SW_RED;
+  // lit face
+  b.rect(3, 3, 10, 10, ramp[bonk ? 2 : 1]);
+  for (let i = 3; i < 13; i++) { b.set(i, 3, ramp[3]); b.set(3, i, ramp[2]); b.set(i, 12, ramp[0]); b.set(12, i, ramp[0]); }
+  const w = hx('#ffffff');
+  if (sw) {
+    // "ON": a filled ring
+    for (const [x, y] of [[7, 5], [8, 5], [6, 6], [9, 6], [5, 7], [10, 7], [5, 8], [10, 8], [6, 9], [9, 9], [7, 10], [8, 10]]) b.set(x, y, w);
+    b.rect(7, 7, 2, 2, w);
+  } else {
+    // "OFF": an exclamation mark
+    for (let y = 5; y <= 8; y++) { b.set(7, y, w); b.set(8, y, w); }
+    b.set(7, 10, w); b.set(8, 10, w);
+  }
+  return b.toCanvas();
+}
+
+function boostTile(dir: number, frame: number): HTMLCanvasElement {
+  const b = new PB(16, 16);
+  const plate = [hx('#2a2230'), hx('#4a3e56')];
+  const yel = hx('#ffd65c'), ora = hx('#ff9a3d'), wht = hx('#fff2b0');
+  // low plate on the floor (5 px)
+  b.rect(0, 11, 16, 5, plate[1]);
+  for (let x = 0; x < 16; x++) { b.set(x, 11, hx('#7a6c8a')); b.set(x, 15, plate[0]); }
+  // scrolling chevrons ('>' marks every 4 px)
+  const off = mod(frame, 4);
+  for (let k = -1; k < 5; k++) {
+    const c0 = k * 4 + off;
+    const pts: [number, number, number][] = [[c0, 12, ora], [c0, 14, ora], [c0 + 1, 13, yel], [c0 + 1, 12, yel], [c0 + 1, 14, yel], [c0 + 2, 13, wht]];
+    for (const [px, py, c] of pts) {
+      if (px < 0 || px > 15) continue;
+      b.set(dir > 0 ? px : 15 - px, py, c);
+    }
+  }
+  outline(b, GIM_OUT);
+  return b.toCanvas();
+}
+
+function conveyorTile(theme: ThemeId, dir: number, frame: number): HTMLCanvasElement {
+  const P = TP[theme] ?? TP.meadow;
+  const b = new PB(16, 16);
+  const body = theme === 'meadow' || theme === 'night' ? P.k : P.p;
+  b.rect(0, 0, 16, 16, body[1]);
+  // belt tread (top 4 px) with moving teeth
+  const belt = hx('#2a2a34'), beltL = hx('#4a4a5a'), tooth = hx('#c8ccd8');
+  b.rect(0, 0, 16, 4, belt);
+  for (let x = 0; x < 16; x++) b.set(x, 1, beltL);
+  const off = mod(dir > 0 ? frame : -frame, 4);
+  for (let x = 0; x < 16; x++) if (mod(x - off, 4) === 0) { b.set(x, 1, tooth); b.set(x, 2, beltL); }
+  // rollers
+  for (const cx of [4, 11]) {
+    b.rect(cx - 2, 6, 5, 5, body[0]);
+    b.rect(cx - 1, 7, 3, 3, body[2]);
+    const spoke = mod(frame + cx, 2) === 0;
+    b.set(cx, spoke ? 7 : 8, body[3]);
+    b.set(cx, spoke ? 9 : 8, body[0]);
+  }
+  // arrow plate
+  const acc = hx('#ffd65c');
+  const ax = dir > 0 ? [6, 7, 8, 9] : [9, 8, 7, 6];
+  b.set(ax[0], 13, acc); b.set(ax[1], 13, acc); b.set(ax[2], 13, acc); b.set(ax[3], 13, acc);
+  b.set(ax[2], 12, acc); b.set(ax[2], 14, acc);
+  for (let i = 0; i < 16; i++) { b.set(i, 0, P.out); b.set(i, 15, P.out); b.set(0, i, P.out); b.set(15, i, P.out); }
+  b.set(0, 3, belt); b.set(15, 3, belt);
+  return b.toCanvas();
+}
+
+function orbSprite(frame: number, on: boolean): HTMLCanvasElement {
+  const b = new PB(16, 16);
+  if (!on) {
+    for (const [x, y] of [[7, 4], [8, 4], [5, 7], [10, 7], [5, 9], [10, 9], [7, 12], [8, 12]]) b.set(x, y, hx('#3a6a8a'));
+    return b.toCanvas();
+  }
+  const c0 = hx('#1a6a9a'), c1 = hx('#2fb8e8'), c2 = hx('#7fe8ff'), c3 = hx('#ffffff');
+  // diamond gem 10 px tall
+  const shape = [
+    '.....01.....',
+    '....0221....',
+    '...023211...',
+    '..02332111..',
+    '..12221110..',
+    '...111100...',
+    '....1100....',
+    '.....00.....',
+  ];
+  const pal: Record<string, number> = { '0': c0, '1': c1, '2': c2, '3': c3 };
+  for (let y = 0; y < shape.length; y++) for (let x = 0; x < 12; x++) {
+    const ch = shape[y][x];
+    if (ch !== '.') b.set(2 + x, 4 + y, pal[ch]);
+  }
+  outline(b, GIM_OUT);
+  // twinkle
+  const f = mod(frame, 8);
+  if (f < 3) { b.set(12, 3 + f, c3); b.set(13, 4 + f, c2); }
+  return b.toCanvas();
+}
+
+function portalSprite(kind: number, frame: number): HTMLCanvasElement {
+  const b = new PB(16, 16);
+  const ramp = kind === 0
+    ? [hx('#7a2e10'), hx('#e8702a'), hx('#ffb84a'), hx('#fff2b0')]
+    : [hx('#3a1a6a'), hx('#8a4ae0'), hx('#c48aff'), hx('#f0dcff')];
+  const core = kind === 0 ? hx('#2a0e08') : hx('#120a26');
+  // vertical oval ring (12 x 16)
+  const cx = 7.5, cy = 7.5;
+  const f = mod(frame, 8);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const dx = (x - cx) / 6, dy = (y - cy) / 8;
+    const d = dx * dx + dy * dy;
+    if (d > 1.0) continue;
+    if (d > 0.55) {
+      // ring with a rotating bright arc (angle approximated by quadrant + octant, no trig)
+      const oct = (x < cx ? 4 : 0) + (y < cy ? (x < cx ? 3 : 0) : (x < cx ? 0 : 2)) + (Math.abs(x - cx) > Math.abs(y - cy) * 0.75 ? 1 : 0);
+      const lit = mod(oct - f, 8);
+      b.set(x, y, lit === 0 ? ramp[3] : lit < 3 ? ramp[2] : ramp[1]);
+    } else {
+      b.set(x, y, core);
+      // swirl specks
+      if (mod(x * 3 + y * 5 + f * 2, 11) === 0) b.set(x, y, ramp[0]);
+    }
+  }
+  outline(b, GIM_OUT);
+  return b.toCanvas();
+}
+
+/** Sprite for a gimmick tile in its current visual state. */
+export function getGimmickSprite(theme: ThemeId, id: number, look: GimmickLook): HTMLCanvasElement | null {
+  if (!TP[theme]) theme = 'meadow';
+  const f4 = mod(Math.floor(look.frame), 4);
+  const f8 = mod(Math.floor(look.frame), 8);
+  switch (id) {
+    case T.CRUMBLE:
+      return look.on ? cached(`gm|cr|${theme}|${look.warn ? 1 : 0}`, () => crumbleTile(theme, look.warn ? 1 : 0)) : null;
+    case T.CRACKED:
+      return look.on ? cached(`gm|ck|${theme}`, () => crackedTile(theme)) : null;
+    case T.SWITCH:
+      return cached(`gm|sw|${look.sw}|${look.warn ? 1 : 0}`, () => switchTile(look.sw, look.warn));
+    case T.SW_RED:
+      return cached(`gm|r|${look.on ? 1 : 0}`, () => colourBlock(SW_RED, look.on, 'gem', false));
+    case T.SW_BLUE:
+      return cached(`gm|b|${look.on ? 1 : 0}`, () => colourBlock(SW_BLUE, look.on, 'gem', false));
+    case T.BEAT_A:
+    case T.BEAT_B: {
+      const alt = look.on && look.warn && f4 < 2;
+      const ghostBlink = !look.on && look.warn && f4 < 2;
+      const ramp = id === T.BEAT_A ? BEAT_A : BEAT_B;
+      return cached(`gm|bt|${id}|${look.on ? 1 : 0}|${alt ? 1 : 0}|${ghostBlink ? 1 : 0}`, () => {
+        if (ghostBlink) {
+          const b = new PB(16, 16);
+          dottedFrame(b, ramp[3], 1);
+          dottedFrame(b, ramp[2], 3);
+          return b.toCanvas();
+        }
+        return colourBlock(ramp, look.on, 'note', alt);
+      });
+    }
+    case T.BOOST_R:
+    case T.BOOST_L:
+      return cached(`gm|bo|${id}|${f4}`, () => boostTile(id === T.BOOST_R ? 1 : -1, f4));
+    case T.CONVEYOR_R:
+    case T.CONVEYOR_L:
+      return cached(`gm|cv|${theme}|${id}|${f4}`, () => conveyorTile(theme, id === T.CONVEYOR_R ? 1 : -1, f4));
+    case T.DASH_ORB:
+      return cached(`gm|orb|${look.on ? f8 : -1}`, () => orbSprite(f8, look.on));
+    case T.PORTAL_A:
+    case T.PORTAL_B:
+      return cached(`gm|pt|${id}|${f8}`, () => portalSprite(id === T.PORTAL_A ? 0 : 1, f8));
+  }
+  return null;
+}
+
+/** Default (editor / thumbnail) look of a gimmick tile. */
+export function defaultGimmickLook(id: number): GimmickLook {
+  void id;
+  return { on: true, warn: false, frame: 0, sw: 0 };
 }

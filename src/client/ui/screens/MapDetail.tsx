@@ -35,7 +35,7 @@ export function MapDetail({ id }: { id: string }) {
 
   const makeRoom = async () => {
     setBusy(true);
-    const r = await net.call<{ roomId: string }>('room:create', { name: `${map.name} 한 판`, mapId: map.id, maxPlayers: 8, mapMode: 'host' });
+    const r = await net.createRoom({ name: `${map.name} 한 판`, mapId: map.id, maxPlayers: 8, mapMode: 'host' });
     setBusy(false);
     if (!r.ok) toast(r.error ?? '방을 만들지 못했어요.', 'bad');
   };
@@ -61,9 +61,11 @@ export function MapDetail({ id }: { id: string }) {
                 <span className="muted">{THEME_NAMES[map.theme]}</span>
                 <span className="muted row" style={{ gap: 4 }}><Icon name="music" scale={1} />{BGM_NAMES[map.bgm]}</span>
                 {map.airJumps > 0 && <span className="gold">공중 점프 가능</span>}
+                {(map.dashes ?? 0) > 0 && <span className="gold">대시 가능</span>}
                 <span className="dim">{fmtDate(map.createdAt)}</span>
               </div>
               <p className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap', minHeight: 20 }}>{map.description || '설명이 없어요.'}</p>
+              {!map.isPublic && map.status === 'published' && <div className="small dim" style={{ marginTop: 6 }}>비공개 맵: 목록에는 보이지 않지만 링크나 공방으로 플레이할 수 있어요.</div>}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
               {[
@@ -81,13 +83,13 @@ export function MapDetail({ id }: { id: string }) {
           </div>
           <div className="col" style={{ gap: 12 }}>
             <Btn variant="primary" size="lg" icon="play" block onClick={() => go({ name: 'solo', id: map.id })}>혼자 달리기</Btn>
-            <Btn size="lg" icon="users" block disabled={backend?.mode !== 'online' || conn !== 'online' || busy} onClick={makeRoom}>이 맵으로 방 만들기</Btn>
+            <Btn size="lg" icon="users" block disabled={!net.available() || busy} onClick={makeRoom}>이 맵으로 방 만들기</Btn>
             <div className="row">
-              <Btn className="grow" icon={map.likedByMe ? 'heart' : 'heart_empty'} disabled={map.status !== 'published' || !map.isPublic} onClick={like} sfx={null}>{map.likedByMe ? '좋아요 취소' : '좋아요'}</Btn>
+              <Btn className="grow" icon={map.likedByMe ? 'heart' : 'heart_empty'} disabled={map.status !== 'published' || !map.isPublic || (map.official && backend?.mode === 'online')} onClick={like} sfx={null}>{map.likedByMe ? '좋아요 취소' : '좋아요'}</Btn>
               {mine && <Btn className="grow" icon="editor" onClick={() => go({ name: 'editor', id: map.id })}>수정</Btn>}
             </div>
             <div className="px" style={{ padding: 0 }}>
-              <div className="modal-head" style={{ fontSize: 13 }}><Icon name="trophy" />명예의 전당</div>
+              <div className="modal-head" style={{ fontSize: 13 }}><Icon name="trophy" />명예의 전당<span className="small dim" style={{ marginLeft: "auto", fontSize: 10 }}>리플레이 검증됨</span></div>
               {records.length === 0 && <div className="empty small">아직 완주 기록이 없어요.<br />첫 완주자가 되어 보세요!</div>}
               {records.map((r, i) => (
                 <div key={r.userId} className="list-row" style={{ gridTemplateColumns: '24px 28px 1fr auto', cursor: 'default' }}>

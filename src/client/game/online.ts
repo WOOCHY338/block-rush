@@ -2,7 +2,7 @@
 // snapshot interpolation for remote players. The server decides finishes, ranks and the end.
 import { Level } from '../../shared/map.ts';
 import {
-  spawnState, step, cloneState, TICK_MS, EV_CHECKPOINT, EV_FINISH, P as PHYS, type PlayerState,
+  spawnState, step, cloneState, normalizeState, TICK_MS, EV_CHECKPOINT, EV_FINISH, P as PHYS, type PlayerState,
 } from '../../shared/physics.ts';
 import type { RaceStartPayload, Snapshot, FinishEvent, ResumePayload, InputCmd } from '../../shared/protocol.ts';
 import { GameView, type Actor } from './view.ts';
@@ -60,6 +60,7 @@ export class OnlineRace {
     this.spectator = !start.players.some((p) => p.id === selfId);
     this.me = spawnState(this.level);
     this.me.airJumps = start.settings.airJumps;
+    view.dashCap = start.settings.dashes ?? 0;
     view.actors.clear();
     for (const p of start.players) {
       const a = view.addActor(p.id, p.look, p.nickname, p.id === selfId);
@@ -72,7 +73,7 @@ export class OnlineRace {
       this.endTick = resume.endTick;
       for (const f of this.finishes) { const a = view.actors.get(f.userId); if (a) a.rank = f.rank; }
       if (resume.self) {
-        this.me = cloneState(resume.self.state);
+        this.me = cloneState(normalizeState(resume.self.state));
         this.seq = resume.self.lastSeq;
         this.view.activeCheckpoint = this.me.cpTile;
       }
@@ -107,10 +108,10 @@ export class OnlineRace {
     if (h && same(h.s, server)) return; // prediction was right — the common case
     // Rewind to the authoritative state and replay unacknowledged inputs.
     const beforeX = this.me.x, beforeY = this.me.y;
-    const s = cloneState(server);
+    const s = cloneState(normalizeState(server));
     for (const e of this.hist) {
       if (e.seq <= seq) continue;
-      step(this.level, s, e.bits, e.tick, this.start.settings.airJumps);
+      step(this.level, s, e.bits, e.tick, this.start.settings.airJumps, this.dashes());
       e.s = cloneState(s);
     }
     this.me = s;
@@ -163,7 +164,7 @@ export class OnlineRace {
         const bits = this.me.finished ? 0 : this.input.bits();
         const seq = ++this.seq;
         const wasFin = this.me.finished;
-        const ev = step(this.level, this.me, bits, this.localTick, this.start.settings.airJumps);
+        const ev = step(this.level, this.me, bits, this.localTick, this.start.settings.airJumps, this.dashes());
         this.hist.push({ seq, tick: this.localTick, bits, s: cloneState(this.me) });
         this.outbox.push([seq, this.localTick, bits]);
         this.localTick++;
@@ -171,7 +172,7 @@ export class OnlineRace {
         if (this.actor) {
           this.actor.vy = this.me.vy;
           // local finish effects are cosmetic; the rank comes from the server
-          this.view.events(this.actor, wasFin ? ev & ~EV_FINISH : ev);
+          this.view.events(this.actor, wasFin ? ev & ~EV_FINISH : ev, this.me);
         }
         if (ev & EV_CHECKPOINT) this.view.activeCheckpoint = this.me.cpTile;
       }
@@ -189,7 +190,10 @@ export class OnlineRace {
       const s = this.me;
       a.x = s.x + this.errX; a.y = s.y + this.errY; a.vx = s.vx; a.vy = s.vy;
       a.grounded = s.grounded; a.face = s.face; a.dead = s.dead > 0; a.finished = s.finished;
+      a.dashing = s.dashT > 0;
+      this.view.world = s;
     } else {
+      this.view.world = null;
       this.view.tick = target;
     }
     this.renderRemotes(st);
@@ -228,7 +232,12 @@ export class OnlineRace {
       act.vx = pb[3]; act.vy = pb[4];
       const fl = pb[5];
       act.grounded = (fl & 1) !== 0; act.face = fl & 2 ? -1 : 1; act.dead = (fl & 4) !== 0; act.finished = (fl & 8) !== 0;
+      act.dashing = (fl & 32) !== 0;
     }
+  }
+
+  private dashes(): number {
+    return (this.start.settings as { dashes?: number }).dashes ?? 0;
   }
 
   selfFinished() {
@@ -274,5 +283,14 @@ export class OnlineRace {
 
 function same(a: PlayerState, b: PlayerState): boolean {
   return Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.vx - b.vx) < 0.01 && Math.abs(a.vy - b.vy) < 0.01 &&
-    a.grounded === b.grounded && a.dead === b.dead && a.finished === b.finished && a.riding === b.riding && a.coyote === b.coyote && a.buf === b.buf;
+    a.grounded === b.grounded && a.dead === b.dead && a.finished === b.finished && a.riding === b.riding && a.coyote === b.coyote && a.buf === b.buf &&
+    a.dash === (b.dash ?? 0) && a.dashT === (b.dashT ?? 0) && a.sw === (b.sw ?? 0) && a.swCd === (b.swCd ?? 0) &&
+    a.portalLock === (b.portalLock ?? -1) && sameArr(a.gone, b.gone) && sameArr(a.crumb, b.crumb);
+}
+
+function sameArr(a: number[] | undefined, b: number[] | undefined): boolean {
+  const x = a ?? [], y = b ?? [];
+  if (x.length !== y.length) return false;
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
 }

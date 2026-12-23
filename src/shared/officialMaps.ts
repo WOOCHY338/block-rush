@@ -318,12 +318,201 @@ function map7(): MapData {
   return b.build();
 }
 
+
+/** Spikes on the bottom row under every fully open column (visual "lava" for pits). */
+function pitSpikes(b: Builder, from = 0) {
+  for (let x = 0; x < b.w; x++) {
+    let open = true;
+    for (let y = from; y < b.h; y++) if (b.t[y * b.w + x] !== D.EMPTY) { open = false; break; }
+    if (open) b.set(x, b.h - 1, D.SPIKE_UP);
+  }
+}
+
+function map8(): MapData {
+  // 러시 입문 — RUSH dash tutorial: cracked walls, dash gaps, boost panel, orb chain, conveyors.
+  const b = new Builder(200, 24);
+  const G = 19;
+  b.ground(0, 26, G);
+  b.set(3, G - 1, D.START);
+  b.set(7, G - 1, D.DECO_SIGN);
+  b.rect(18, G - 7, 20, G, D.CRACKED); // dash through the wall
+  b.set(24, G - 1, D.CHECKPOINT);
+  b.ground(26, 34, G);
+  // a gap too wide to jump: dash (or dash-jump)
+  b.ground(45, 60, G);
+  b.set(47, G - 1, D.CHECKPOINT);
+  b.set(52, G - 1, D.BOOST_R);
+  // boost-panel long jump
+  b.ground(72, 90, G - 1);
+  b.set(76, G - 2, D.CHECKPOINT);
+  b.set(84, G - 2, D.SPIKE_UP);
+  // orb chain over a long pit
+  b.set(99, G - 4, D.DASH_ORB);
+  b.set(108, G - 4, D.DASH_ORB);
+  b.ground(116, 146, G);
+  b.set(118, G - 1, D.CHECKPOINT);
+  b.row(122, 134, G, D.CONVEYOR_R);
+  b.set(128, G - 1, D.SPIKE_UP);
+  // low door: dash through the cracked bottom
+  b.rect(140, 0, 142, G - 2, D.BLOCK);
+  b.rect(140, G - 2, 142, G, D.CRACKED);
+  b.ground(146, 200, G);
+  b.row(150, 156, G, D.CONVEYOR_L);
+  b.set(160, G - 1, D.SPIKE_UP);
+  b.finish(172, G);
+  pitSpikes(b);
+  b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_GRASS, D.DECO_BUSH], 3, 31);
+  return b.build();
+}
+
+function map9(): MapData {
+  // 스위치 공장 — ON/OFF switches, colour blocks, beat blocks and conveyors.
+  const b = new Builder(210, 26);
+  const G = 21;
+  b.rect(0, 0, 210, 2, D.BLOCK); // ceiling
+  b.ground(0, 22, G);
+  b.set(3, G - 1, D.START);
+  b.set(12, G - 4, D.SWITCH); // bonk it: red -> blue
+  b.rect(20, 2, 22, G, D.SW_RED); // red wall, passable once blue is on
+  b.ground(22, 26, G);
+  b.row(26, 38, G, D.SW_BLUE); // blue bridge over the pit
+  b.ground(38, 46, G);
+  b.set(39, G - 1, D.CHECKPOINT);
+  b.set(43, G - 1, D.SWITCH); // land on it: blue -> red
+  b.ground(44, 46, G);
+  b.row(46, 58, G, D.SW_RED); // red bridge
+  b.row(46, 58, G - 4, D.SW_BLUE);
+  b.ground(58, 64, G);
+  b.set(60, G - 1, D.CHECKPOINT);
+  // beat gates: the wall opens exactly when the floor behind it appears — go on the beat!
+  b.rect(64, 2, 65, G, D.BEAT_A);
+  b.row(65, 76, G, D.BEAT_B);
+  b.ground(76, 78, G);
+  b.rect(77, 2, 78, G, D.BEAT_B);
+  b.row(78, 88, G, D.BEAT_A);
+  b.ground(88, 124, G);
+  b.set(92, G - 1, D.CHECKPOINT);
+  b.row(96, 110, G, D.CONVEYOR_L);
+  b.set(102, G - 1, D.SPIKE_UP);
+  b.row(112, 122, G, D.CONVEYOR_R);
+  b.set(117, G - 1, D.SPIKE_UP);
+  // stairs up to the last switch, guarded by a beat gate
+  b.ground(124, 131, G - 2, D.BLOCK);
+  b.ground(131, 136, G - 4, D.BLOCK);
+  b.rect(133, 2, 134, G - 4, D.BEAT_A);
+  b.ground(136, 160, G - 5);
+  b.set(138, G - 6, D.CHECKPOINT);
+  b.set(144, G - 9, D.SWITCH); // red -> blue again
+  b.rect(150, 2, 152, G - 5, D.SW_RED);
+  b.ground(152, 210, G - 5);
+  b.row(158, 164, G - 6, D.SPIKE_UP);
+  b.row(157, 165, G - 8, D.SW_BLUE);
+  b.finish(184, G - 5);
+  pitSpikes(b, 2);
+  b.decorate([D.DECO_LAMP, D.DECO_ROCK, D.DECO_SIGN], 5, 17);
+  return b.build();
+}
+
+function map10(): MapData {
+  // 포털 동굴 — crumbling bridges and portal shortcuts through solid rock.
+  const b = new Builder(200, 26);
+  const G = 21;
+  b.rect(0, 0, 200, 3, D.GROUND); // ceiling
+  b.ground(0, 20, G);
+  b.set(3, G - 1, D.START);
+  b.row(20, 34, G, D.CRUMBLE); // keep running!
+  b.ground(34, 46, G);
+  b.set(36, G - 1, D.CHECKPOINT);
+  b.set(43, G - 1, D.PORTAL_A);
+  b.rect(46, 3, 52, G, D.GROUND); // solid rock: only the portal goes through
+  b.ground(52, 66, G);
+  b.set(54, G - 1, D.PORTAL_A);
+  b.set(60, G - 1, D.CHECKPOINT);
+  b.set(64, G - 1, D.PORTAL_B);
+  b.rect(66, 3, 72, G, D.GROUND);
+  // high ledge reached through the purple portal
+  b.ground(80, 90, G - 8);
+  b.set(82, G - 9, D.PORTAL_B);
+  b.set(86, G - 9, D.CHECKPOINT);
+  // crumbling stairs down
+  b.row(92, 95, G - 6, D.CRUMBLE);
+  b.row(98, 101, G - 4, D.CRUMBLE);
+  b.row(104, 107, G - 2, D.CRUMBLE);
+  b.ground(110, 130, G);
+  b.set(112, G - 1, D.CHECKPOINT);
+  b.set(118, G - 1, D.SPIKE_UP);
+  b.set(126, G - 1, D.PORTAL_A);
+  b.rect(130, 3, 134, G, D.GROUND);
+  b.ground(134, 150, G);
+  b.set(136, G - 1, D.PORTAL_A);
+  b.row(150, 164, G, D.CRUMBLE);
+  b.row(154, 160, 3, D.SPIKE_DOWN);
+  b.ground(164, 200, G);
+  b.set(170, G - 1, D.SPIKE_UP);
+  b.finish(182, G);
+  pitSpikes(b, 3);
+  b.decorate([D.DECO_MUSHROOM, D.DECO_CRYSTAL, D.DECO_ROCK], 3, 29);
+  return b.build();
+}
+
+function map11(): MapData {
+  // 러시 아워 — hard mixed course: every gimmick, one dash charge, no mercy.
+  const b = new Builder(240, 26);
+  const G = 21;
+  b.ground(0, 18, G);
+  b.set(3, G - 1, D.START);
+  b.set(14, G - 1, D.BOOST_R);
+  b.ground(30, 40, G - 2);
+  b.rect(36, G - 9, 38, G - 2, D.CRACKED);
+  b.ground(40, 48, G - 2);
+  b.set(42, G - 3, D.CHECKPOINT);
+  // orb + dash over a pit with a spike ceiling
+  b.set(54, G - 5, D.DASH_ORB);
+  b.row(50, 62, G - 9, D.SPIKE_DOWN);
+  b.rect(50, 0, 62, G - 9, D.GROUND);
+  b.ground(66, 80, G - 2);
+  b.set(68, G - 3, D.CHECKPOINT);
+  b.set(74, G - 6, D.SWITCH);
+  b.rect(78, 0, 80, G - 2, D.SW_RED);
+  b.row(80, 92, G - 2, D.SW_BLUE);
+  b.ground(92, 100, G - 2);
+  b.set(94, G - 3, D.CHECKPOINT);
+  // beat blocks + crumble
+  b.row(102, 106, G - 3, D.BEAT_B);
+  b.row(108, 112, G - 5, D.BEAT_A);
+  b.row(114, 120, G - 4, D.CRUMBLE);
+  b.ground(122, 140, G - 4);
+  b.set(124, G - 5, D.CHECKPOINT);
+  b.set(132, G - 5, D.PORTAL_B);
+  b.rect(138, 0, 140, G - 4, D.GROUND);
+  b.ground(150, 170, G - 1);
+  b.set(152, G - 2, D.PORTAL_B);
+  b.set(156, G - 2, D.CHECKPOINT);
+  b.row(160, 170, G - 1, D.CONVEYOR_L);
+  b.set(165, G - 2, D.SPIKE_UP);
+  b.ground(170, 176, G - 1);
+  b.set(172, G - 2, D.BOOST_R);
+  b.ground(189, 240, G - 3);
+  b.rect(200, G - 9, 202, G - 3, D.CRACKED);
+  b.set(193, G - 4, D.CHECKPOINT);
+  b.set(208, G - 4, D.SPIKE_UP);
+  b.set(209, G - 4, D.SPIKE_UP);
+  b.finish(220, G - 3);
+  pitSpikes(b);
+  b.decorate([D.DECO_ROCK, D.DECO_CRYSTAL], 4, 41);
+  return b.build();
+}
+
 export const OFFICIAL_MAPS: OfficialMap[] = [
-  { id: 'off-first-dash', settings: { name: '첫 질주', description: '기본 조작을 익히기 좋은 초원 코스. 점프 발판과 체크포인트를 경험해 보세요.', difficulty: 1, theme: 'meadow', bgm: 'breeze', airJumps: 0 }, data: map1() },
-  { id: 'off-brawl-8', settings: { name: '8인 난투', description: '짧고 굵은 스프린트. 빠르게 한 판 붙고 싶을 때.', difficulty: 1, theme: 'meadow', bgm: 'rush', airJumps: 0 }, data: map7() },
-  { id: 'off-mushroom-cave', settings: { name: '버섯 동굴', description: '낮은 천장과 매달린 가시를 조심하세요. 발판 위로 뛰어오르는 루트가 핵심.', difficulty: 2, theme: 'cave', bgm: 'twilight', airJumps: 0 }, data: map2() },
-  { id: 'off-starlight', settings: { name: '별빛 질주', description: '공중 점프가 허용되는 밤하늘 코스. 떠 있는 섬을 건너 결승선까지.', difficulty: 2, theme: 'night', bgm: 'twilight', airJumps: 1 }, data: map6() },
-  { id: 'off-lava-steps', settings: { name: '용암 계단', description: '움직이는 발판의 타이밍을 읽어야 하는 화산 코스.', difficulty: 3, theme: 'volcano', bgm: 'drive', airJumps: 0 }, data: map3() },
-  { id: 'off-ice-canyon', settings: { name: '얼음 협곡', description: '점프 발판으로 협곡을 오르내리는 수직 코스.', difficulty: 3, theme: 'ice', bgm: 'breeze', airJumps: 0 }, data: map4() },
-  { id: 'off-factory-line', settings: { name: '공장 라인', description: '정밀한 점프와 가시 회피. 실수 한 번이 순위를 바꿉니다.', difficulty: 4, theme: 'factory', bgm: 'drive', airJumps: 0 }, data: map5() },
+  { id: 'off-first-dash', settings: { name: '첫 질주', description: '기본 조작을 익히기 좋은 초원 코스. 점프 발판과 체크포인트를 경험해 보세요.', difficulty: 1, theme: 'meadow', bgm: 'breeze', airJumps: 0, dashes: 0 }, data: map1() },
+  { id: 'off-brawl-8', settings: { name: '8인 난투', description: '짧고 굵은 스프린트. 빠르게 한 판 붙고 싶을 때.', difficulty: 1, theme: 'meadow', bgm: 'rush', airJumps: 0, dashes: 0 }, data: map7() },
+  { id: 'off-mushroom-cave', settings: { name: '버섯 동굴', description: '낮은 천장과 매달린 가시를 조심하세요. 발판 위로 뛰어오르는 루트가 핵심.', difficulty: 2, theme: 'cave', bgm: 'twilight', airJumps: 0, dashes: 0 }, data: map2() },
+  { id: 'off-starlight', settings: { name: '별빛 질주', description: '공중 점프가 허용되는 밤하늘 코스. 떠 있는 섬을 건너 결승선까지.', difficulty: 2, theme: 'night', bgm: 'twilight', airJumps: 1, dashes: 0 }, data: map6() },
+  { id: 'off-lava-steps', settings: { name: '용암 계단', description: '움직이는 발판의 타이밍을 읽어야 하는 화산 코스.', difficulty: 3, theme: 'volcano', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map3() },
+  { id: 'off-ice-canyon', settings: { name: '얼음 협곡', description: '점프 발판으로 협곡을 오르내리는 수직 코스.', difficulty: 3, theme: 'ice', bgm: 'breeze', airJumps: 0, dashes: 0 }, data: map4() },
+  { id: 'off-factory-line', settings: { name: '공장 라인', description: '정밀한 점프와 가시 회피. 실수 한 번이 순위를 바꿉니다.', difficulty: 4, theme: 'factory', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map5() },
+  { id: 'off-rush-intro', settings: { name: '러시 입문', description: 'Shift로 러시 대시! 금간 벽을 부수고, 대시 패널과 러시 오브로 넓은 구멍을 건너 보세요.', difficulty: 2, theme: 'meadow', bgm: 'rush', airJumps: 0, dashes: 1 }, data: map8() },
+  { id: 'off-switch-factory', settings: { name: '스위치 공장', description: 'ON/OFF 스위치로 빨강·파랑 블록을 바꾸고, 박자에 맞춰 비트 블록을 건너는 퍼즐 공장.', difficulty: 3, theme: 'factory', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map9() },
+  { id: 'off-portal-cave', settings: { name: '포털 동굴', description: '무너지는 다리를 멈추지 말고 달리고, 포털로 바위 벽을 통과하세요.', difficulty: 3, theme: 'cave', bgm: 'twilight', airJumps: 0, dashes: 0 }, data: map10() },
+  { id: 'off-rush-hour', settings: { name: '러시 아워', description: '모든 기믹이 총출동하는 화산 코스. 대시 한 번, 타이밍 한 번에 순위가 갈립니다.', difficulty: 5, theme: 'volcano', bgm: 'drive', airJumps: 0, dashes: 1 }, data: map11() },
 ];

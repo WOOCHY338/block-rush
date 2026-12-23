@@ -1,6 +1,6 @@
 // Map editor core: document model, tools, undo/redo and canvas interaction (no React here).
 import { TILE, T, TILE_DEFS, type ThemeId } from '../../shared/tiles.ts';
-import { Level, encodeTiles, decodeTiles, moverPos, type MapData, type Mover, MAP_LIMITS } from '../../shared/map.ts';
+import { Level, encodeTiles, decodeTiles, moverPos, mapWarnings, type MapData, type Mover, MAP_LIMITS } from '../../shared/map.ts';
 import { GameView } from '../game/view.ts';
 import { getTileSprite } from '../game/art/world.ts';
 import { audio } from '../game/audio/audio.ts';
@@ -552,11 +552,17 @@ export class EditorCore {
     for (const t of this.tiles) { if (t === T.START) start++; else if (t === T.FINISH) finish++; else if (t === T.CHECKPOINT) cp++; }
     return { start, finish, cp, movers: this.movers.length };
   }
+
+  /** Non-blocking design warnings (e.g. an unpaired portal). */
+  warnings(): string[] {
+    return mapWarnings(this.tiles);
+  }
 }
 
 export const PALETTE_GROUPS: { title: string; ids: number[] }[] = [
   { title: '지형', ids: [T.GROUND, T.BLOCK, T.PLATFORM] },
   { title: '장애물', ids: [T.SPIKE_UP, T.SPIKE_DOWN, T.SPIKE_LEFT, T.SPIKE_RIGHT] },
-  { title: '기믹 · 지점', ids: [T.JUMP_PAD, T.CHECKPOINT, T.START, T.FINISH] },
+  { title: '지점', ids: [T.JUMP_PAD, T.CHECKPOINT, T.START, T.FINISH] },
+  { title: '기믹', ids: [T.CRUMBLE, T.CRACKED, T.SWITCH, T.SW_RED, T.SW_BLUE, T.BEAT_A, T.BEAT_B, T.BOOST_R, T.BOOST_L, T.CONVEYOR_R, T.CONVEYOR_L, T.DASH_ORB, T.PORTAL_A, T.PORTAL_B] },
   { title: '장식', ids: TILE_DEFS.filter((d) => d.category === 'deco').map((d) => d.id) },
 ];

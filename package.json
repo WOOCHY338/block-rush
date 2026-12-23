@@ -5,24 +5,22 @@
   "type": "module",
   "description": "BLOCK RUSH - 2D online multiplayer pixel-art platformer racing",
   "scripts": {
-    "dev:server": "node --watch src/server/index.ts",
+    "dev": "vite",
     "dev:client": "vite",
     "build": "vite build",
-    "start": "vite build && node src/server/index.ts",
-    "serve": "node src/server/index.ts",
+    "preview": "vite preview",
+    "start": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test --test-concurrency=1 --test-timeout=300000 tests/*.test.ts"
+    "test": "node --liftoff-only --test --test-concurrency=1 --test-timeout=300000 tests/*.test.ts"
   },
   "dependencies": {
-    "express": "^5.3.0",
+    "@supabase/supabase-js": "^2.121.0",
     "galmuri": "^2.40.3",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "socket.io": "^4.8.4",
-    "socket.io-client": "^4.8.4"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@types/express": "^5.0.6",
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^26.6.12",
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",

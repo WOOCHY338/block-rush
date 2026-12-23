@@ -1,10 +1,14 @@
 // Game renderer: low-res pixel buffer upscaled by an integer factor, parallax background,
 // chunk-cached tile layer, actors with squash & stretch, particles, camera and screen shake.
-import { TILE, T, IS_DECO, type ThemeId } from '../../shared/tiles.ts';
+import { TILE, T, IS_DECO, IS_ANIM, type ThemeId } from '../../shared/tiles.ts';
 import { Level, moverPos } from '../../shared/map.ts';
-import { P as PHYS, EV_JUMP, EV_AIRJUMP, EV_LAND, EV_PAD, EV_DIE, EV_RESPAWN, EV_CHECKPOINT, EV_FINISH } from '../../shared/physics.ts';
+import {
+  P as PHYS, EV_JUMP, EV_AIRJUMP, EV_LAND, EV_PAD, EV_DIE, EV_RESPAWN, EV_CHECKPOINT, EV_FINISH,
+  EV_DASH, EV_BREAK, EV_ORB, EV_SWITCH, EV_PORTAL, EV_BOOST, EV_CRUMBLE,
+  beatPhase, beatLeft, isGone, crumbleAt, type PlayerState,
+} from '../../shared/physics.ts';
 import { colorOf, type Look } from '../../shared/cosmetics.ts';
-import { getTileSprite, computeMask, getCheckpointSprite, getFinishSprite, getPadSprite, drawMover, drawBackground, themeInfo } from './art/world.ts';
+import { getTileSprite, computeMask, getCheckpointSprite, getFinishSprite, getPadSprite, drawMover, drawBackground, themeInfo, getGimmickSprite, type GimmickLook } from './art/world.ts';
 import { getCharFrame, CHAR_W, CHAR_H, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from './art/character.ts';
 import { audio } from './audio/audio.ts';
 import { settings } from '../state/settings.ts';
@@ -32,6 +36,8 @@ export interface Actor {
   ghostT: number;
   trailT: number;
   rank: number | null;
+  /** In a RUSH dash this tick (local state or snapshot flag bit 32). */
+  dashing: boolean;
 }
 
 interface Particle {
@@ -61,7 +67,17 @@ export class GameView {
   private chunks = new Map<string, HTMLCanvasElement>();
   private padHits = new Map<number, number>(); // tile index -> time
   activeCheckpoint = -1;
-  tick = 0; // for movers
+  /**
+   * The followed player's simulation state: gimmick tiles (broken/crumbling blocks, switch colour,
+   * collected orbs) are drawn from it. Set every frame by LocalRun / OnlineRace (null = default look).
+   */
+  world: PlayerState | null = null;
+  /** Dash charges the map grants (0 hides the dash pip unless an orb gave one). */
+  dashCap = 0;
+  private seenGone = new Set<number>();
+  private seenWorld: PlayerState | null = null;
+  private swFlash = 0;
+  tick = 0; // for movers and beat blocks
   time = 0; // seconds
   follow: string | null = null;
   private ro: ResizeObserver;
@@ -139,14 +155,14 @@ export class GameView {
     const a: Actor = {
       id, look, name, self, x: this.level.startX - PHYS.W / 2, y: this.level.startY - PHYS.H, vx: 0, vy: 0,
       grounded: true, face: 1, dead: false, finished: false, anim: 'idle', animT: 0, sx: 1, sy: 1, flash: 0,
-      ghosts: [], ghostT: 0, trailT: 0, rank: null,
+      ghosts: [], ghostT: 0, trailT: 0, rank: null, dashing: false,
     };
     this.actors.set(id, a);
     return a;
   }
 
   /** React to simulation events of an actor (feedback / "타격감"). */
-  events(a: Actor, ev: number) {
+  events(a: Actor, ev: number, s?: PlayerState | null) {
     if (!ev) return;
     const loud = a.self ? 1 : 0.35;
     const pan = a.self ? 0 : Math.max(-1, Math.min(1, (a.x - this.camX - this.vw / 2) / (this.vw / 2)));
@@ -197,6 +213,49 @@ export class GameView {
         this.burst(fx, fy - 8, 10, '#58e6a5', { spread: 1.5, up: 1.6, life: 26, kind: 2 });
         audio.play('checkpoint');
       }
+    }
+    if (ev & EV_DASH) {
+      a.sx = 1.45; a.sy = 0.7;
+      a.dashing = true;
+      const dir = s ? s.dashDir : a.face;
+      this.burst(fx - dir * 4, fy - 6, 8, '#f2f5fa', { spread: 1.2, up: 0.6, life: 14, kind: 2 });
+      this.ring(fx, fy - 6, body.light);
+      if (a.self) { this.shake(1.6, 0.1); }
+      if (near && !this.muted) audio.play('dash', { vol: loud, pan });
+    }
+    if (ev & EV_BREAK) {
+      if (a.self) { this.shake(3.2, 0.18); this.flash('#ffd65c', 0.06); }
+      if (near && !this.muted) audio.play('break', { vol: loud, pan });
+    }
+    if (ev & EV_CRUMBLE) {
+      if (near && !this.muted) audio.play('crumble', { vol: loud * 0.8, pan });
+    }
+    if (ev & EV_ORB) {
+      a.flash = 0.7;
+      this.ring(fx, fy - 6, '#7fe8ff');
+      if (near && !this.muted) audio.play('orb', { vol: loud, pan });
+    }
+    if (ev & EV_SWITCH) {
+      if (a.self) { this.swFlash = 1; this.shake(1.2, 0.08); }
+      if (a.self && !this.muted) audio.play('switch', { vol: 1, pan });
+    }
+    if (ev & EV_PORTAL) {
+      const col = '#c48aff';
+      this.burst(fx, fy - 6, 10, col, { spread: 1.6, up: 1.2, life: 20, kind: 2 });
+      if (s) {
+        const nx = s.x + PHYS.W / 2, ny = s.y + PHYS.H;
+        this.ring(nx, ny - 6, '#fff2b0');
+        this.burst(nx, ny - 6, 10, '#ffb84a', { spread: 1.6, up: 1.2, life: 20, kind: 2 });
+        a.x = s.x; a.y = s.y; a.ghosts = [];
+      }
+      a.sx = 0.6; a.sy = 1.4;
+      if (near && !this.muted) audio.play('portal', { vol: loud, pan });
+    }
+    if (ev & EV_BOOST) {
+      a.sx = 1.4; a.sy = 0.75;
+      this.burst(fx, fy, 8, '#ffd65c', { spread: 1.8, up: 0.8, life: 18, kind: 2, side: true });
+      if (a.self) this.shake(1.4, 0.1);
+      if (near && !this.muted) audio.play('boost', { vol: loud, pan });
     }
     if (ev & EV_FINISH) {
       a.sx = 0.7; a.sy = 1.3;
@@ -286,10 +345,15 @@ export class GameView {
       // afterimages at high speed
       a.ghostT += dt;
       const fast = Math.abs(a.vx) > PHYS.MAX_RUN * 0.92 || a.vy < -6;
-      if (fast && !a.dead && a.ghostT > 0.05 && settings.get().afterimage) {
+      const gap = a.dashing ? 0.016 : Math.abs(a.vx) > PHYS.MAX_RUN * 1.3 ? 0.03 : 0.05;
+      if ((fast || a.dashing) && !a.dead && a.ghostT > gap && (settings.get().afterimage || a.dashing)) {
         a.ghostT = 0;
         a.ghosts.push({ x: a.x, y: a.y, f: this.frameOf(a), flip: a.face < 0, life: 1 });
-        if (a.ghosts.length > 4) a.ghosts.shift();
+        if (a.ghosts.length > (a.dashing ? 7 : 4)) a.ghosts.shift();
+      }
+      if (a.dashing && !a.dead && Math.random() < 0.6 * k) {
+        // speed lines
+        this.spawn({ x: a.x + PHYS.W / 2 - a.face * (6 + Math.random() * 6), y: a.y + 2 + Math.random() * (PHYS.H - 4), vx: -a.face * 1.5, vy: 0, life: 8, max: 8, color: '#f2f5fa', size: 1, g: 0, drag: 0.9, kind: 0 });
       }
       for (const g of a.ghosts) g.life -= dt * 5;
       a.ghosts = a.ghosts.filter((g) => g.life > 0);
@@ -304,6 +368,8 @@ export class GameView {
       p.life -= k;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
+    this.worldFx();
+    if (this.swFlash > 0) this.swFlash = Math.max(0, this.swFlash - dt * 3);
     if (this.shakeT > 0) this.shakeT -= dt;
     if (this.flashT > 0) this.flashT -= dt;
     this.updateCamera(dt);
@@ -359,7 +425,7 @@ export class GameView {
     for (let ty = cy * CHUNK; ty < Math.min(L.h, (cy + 1) * CHUNK); ty++) {
       for (let tx = cx * CHUNK; tx < Math.min(L.w, (cx + 1) * CHUNK); tx++) {
         const t = L.tiles[ty * L.w + tx];
-        if (!t || t === T.CHECKPOINT || t === T.FINISH || t === T.JUMP_PAD) continue;
+        if (!t || t === T.CHECKPOINT || t === T.FINISH || t === T.JUMP_PAD || IS_ANIM[t]) continue;
         const mask = computeMask(get, L.w, L.h, tx, ty);
         const variant = ((tx * 73856093) ^ (ty * 19349663)) & 255;
         const spr = getTileSprite(this.theme, t, mask, variant);
@@ -410,7 +476,7 @@ export class GameView {
           const age = hit === undefined ? 1 : this.time - hit;
           const sq = age < 0.25 ? 1 - age / 0.25 : 0;
           ctx.drawImage(getPadSprite(this.theme, sq), tx * TILE - cx, ty * TILE - cy);
-        }
+        } else if (IS_ANIM[t]) this.drawGimmick(ctx, t, idx, tx * TILE - cx, ty * TILE - cy);
       }
     }
     // movers
@@ -424,6 +490,7 @@ export class GameView {
     // actors: others first, self on top
     const list = [...this.actors.values()].sort((a, b) => Number(a.self) - Number(b.self));
     for (const a of list) this.drawActor(ctx, a, cx, cy);
+    this.drawDashPip(ctx, cx, cy);
 
     // particles
     for (const p of this.particles) {
@@ -447,6 +514,12 @@ export class GameView {
     if (this.showNames) for (const a of list) this.drawName(ctx, a, cx, cy);
     extra?.(ctx, cx, cy);
 
+    if (this.swFlash > 0 && settings.get().flash) {
+      ctx.globalAlpha = this.swFlash * 0.12;
+      ctx.fillStyle = (this.world?.sw ?? 0) ? '#55a8ff' : '#ff6475';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      ctx.globalAlpha = 1;
+    }
     if (this.flashT > 0) {
       ctx.globalAlpha = Math.min(0.35, this.flashT * 2);
       ctx.fillStyle = this.flashColor;
@@ -456,10 +529,31 @@ export class GameView {
     this.ctx.drawImage(this.buf, 0, 0, this.vw * this.scale, this.vh * this.scale);
   }
 
+  /** Small diamond over the followed player: filled = RUSH dash ready, hollow = used. */
+  private drawDashPip(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+    const w = this.world;
+    if (!w || w.dead > 0 || w.finished) return;
+    const has = (w.dash ?? 0) > 0;
+    if (!has && this.dashCap <= 0) return;
+    const a = this.follow ? this.actors.get(this.follow) : undefined;
+    if (!a) return;
+    const x = Math.round(a.x + PHYS.W / 2) - cx, y = Math.round(a.y) - cy - (this.showNames ? 17 : 7);
+    const pts = [[0, -3], [-1, -2], [1, -2], [-2, -1], [2, -1], [-3, 0], [3, 0], [-2, 1], [2, 1], [-1, 2], [1, 2], [0, 3]];
+    ctx.fillStyle = '#1a1030';
+    for (const [dx, dy] of pts) ctx.fillRect(x + dx - 1, y + dy, 3, 1);
+    ctx.fillStyle = has ? '#5cf0ff' : '#6b6488';
+    for (const [dx, dy] of pts) ctx.fillRect(x + dx, y + dy, 1, 1);
+    if (has) {
+      ctx.fillRect(x - 1, y - 1, 3, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 1, y - 1, 1, 1);
+    }
+  }
+
   private drawActor(ctx: CanvasRenderingContext2D, a: Actor, cx: number, cy: number) {
     const alpha = a.self ? 1 : 0.62;
     for (const g of a.ghosts) {
-      ctx.globalAlpha = g.life * 0.3 * alpha;
+      ctx.globalAlpha = g.life * (a.dashing ? 0.5 : 0.3) * alpha;
       this.blitChar(ctx, g.f, Math.round(g.x + PHYS.W / 2) - cx, Math.round(g.y + PHYS.H) - cy, 1, 1, g.flip);
     }
     ctx.globalAlpha = alpha;
@@ -504,6 +598,96 @@ export class GameView {
     ctx.fillStyle = a.self ? '#ffd65c' : '#f2f5fa';
     ctx.fillText(label, x - Math.round(w / 2) + 2, y);
     ctx.globalAlpha = 1;
+  }
+
+  // ---------------------------------------------------------------- gimmicks
+
+  /** Visual state of a gimmick tile for the followed player (default look without a world). */
+  private gimmickLook(t: number, idx: number): GimmickLook {
+    const w = this.world;
+    const frame = Math.floor(this.time * 10);
+    const look: GimmickLook = { on: true, warn: false, frame, sw: w ? w.sw : 0 };
+    if (!w) {
+      if (t === T.BEAT_A || t === T.BEAT_B) {
+        // editor / previews: show the live beat if a race tick is running, otherwise both solid
+        if (this.tick > 0) {
+          look.on = beatPhase(this.tick) === (t === T.BEAT_A ? 0 : 1);
+          look.warn = beatLeft(this.tick) <= PHYS.BEAT_WARN;
+        }
+      }
+      return look;
+    }
+    switch (t) {
+      case T.CRUMBLE: {
+        look.on = !isGone(w, idx);
+        look.warn = crumbleAt(w, idx) >= 0;
+        break;
+      }
+      case T.CRACKED:
+      case T.DASH_ORB:
+        look.on = !isGone(w, idx);
+        break;
+      case T.SW_RED: look.on = w.sw === 0; break;
+      case T.SW_BLUE: look.on = w.sw === 1; break;
+      case T.SWITCH: look.warn = w.swCd > PHYS.SWITCH_CD - 6; break;
+      case T.BEAT_A:
+      case T.BEAT_B:
+        look.on = beatPhase(this.tick) === (t === T.BEAT_A ? 0 : 1);
+        look.warn = beatLeft(this.tick) <= PHYS.BEAT_WARN;
+        break;
+    }
+    return look;
+  }
+
+  private drawGimmick(ctx: CanvasRenderingContext2D, t: number, idx: number, x: number, y: number) {
+    const look = this.gimmickLook(t, idx);
+    let dx = 0, dy = 0;
+    if (t === T.CRUMBLE && look.warn) {
+      const f = Math.floor(this.time * 30);
+      dx = (f & 1) ? 1 : -1;
+      dy = (f & 2) ? 1 : 0;
+    } else if (t === T.DASH_ORB && look.on) {
+      const ph = (this.time * 2 + (idx % 7) * 0.13) % 1;
+      dy = ph < 0.5 ? -1 : 0;
+      if (ph > 0.25 && ph < 0.75) dy -= 1;
+    } else if (t === T.SWITCH && look.warn) {
+      dy = -1;
+    }
+    const spr = getGimmickSprite(this.theme, t, look);
+    if (spr) ctx.drawImage(spr, x + dx, y + dy);
+    else if ((t === T.CRUMBLE || t === T.CRACKED) && this.world) {
+      // faint outline where a crumble block will come back
+      if (t === T.CRUMBLE) {
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = '#f2f5fa';
+        for (let i = 0; i < 16; i += 4) { ctx.fillRect(x + i, y, 2, 1); ctx.fillRect(x + i, y + 15, 2, 1); ctx.fillRect(x, y + i, 1, 2); ctx.fillRect(x + 15, y + i, 1, 2); }
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  /** Particles for tiles that just vanished from the followed player's world. */
+  private worldFx() {
+    const w = this.world;
+    if (w !== this.seenWorld) { this.seenWorld = w; this.seenGone.clear(); if (w) for (let i = 0; i < w.gone.length; i += 2) this.seenGone.add(w.gone[i]); return; }
+    if (!w) return;
+    const now = new Set<number>();
+    for (let i = 0; i < w.gone.length; i += 2) now.add(w.gone[i]);
+    const L = this.level;
+    for (const idx of now) {
+      if (this.seenGone.has(idx)) continue;
+      const t = L.tiles[idx];
+      const px = (idx % L.w) * TILE + 8, py = Math.floor(idx / L.w) * TILE + 8;
+      if (t === T.CRACKED) {
+        this.burst(px, py, 16, themeInfo(this.theme).dust, { spread: 2.6, up: 2, life: 30, g: 0.14 });
+        this.burst(px, py, 6, '#ffd65c', { spread: 2, up: 1.5, life: 16, kind: 2 });
+      } else if (t === T.CRUMBLE) {
+        this.burst(px, py, 12, themeInfo(this.theme).dust, { spread: 1, up: 0.2, life: 34, g: 0.12 });
+      } else if (t === T.DASH_ORB) {
+        this.burst(px, py, 10, '#7fe8ff', { spread: 1.6, up: 1.6, life: 22, kind: 2 });
+      }
+    }
+    this.seenGone = now;
   }
 
   /** World coordinates of a client-space point (for editors). */

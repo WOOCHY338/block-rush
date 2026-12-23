@@ -75,7 +75,7 @@ export function EditorScreen({ id }: { id?: string | null }) {
     backend.getMap(id).then(({ map }) => {
       if (map.authorId !== me?.profile.id) { toast('내가 만든 맵만 수정할 수 있어요.', 'bad'); back(); return; }
       setLoaded({
-        settings: { name: map.name, description: map.description, difficulty: map.difficulty, theme: map.theme, bgm: map.bgm, airJumps: map.airJumps },
+        settings: { name: map.name, description: map.description, difficulty: map.difficulty, theme: map.theme, bgm: map.bgm, airJumps: map.airJumps, dashes: (map as { dashes?: number }).dashes ?? 0 },
         data: map.data,
         doc: { id: map.id, status: map.status, isPublic: map.isPublic, savedVersion: 0, verified: null },
       });
@@ -313,7 +313,7 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
                 <button
                   key={tid}
                   className={'pal' + (core?.tile === tid && (core.tool === 'brush' || core.tool === 'rect') ? ' on' : '')}
-                  title={tileDef(tid)?.name}
+                  title={tileDef(tid)?.desc ? `${tileDef(tid)!.name} — ${tileDef(tid)!.desc}` : tileDef(tid)?.name}
                   onClick={() => {
                     if (!core) return;
                     core.tile = tid;
@@ -386,6 +386,7 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
               </div>
             </div>
             <Check on={settings.airJumps > 0} onChange={(v) => upd({ airJumps: v ? 1 : 0 })}>공중 점프 허용 (2단 점프)</Check>
+            <Check on={(settings.dashes ?? 0) > 0} onChange={(v) => upd({ dashes: v ? 1 : 0 })}>러시 대시 허용 (Shift)</Check>
             <div className="field">
               <label>맵 크기 · {core?.w ?? 0} × {core?.h ?? 0} 칸</label>
               <Btn size="sm" icon="rect" onClick={() => setModal('resize')}>크기 변경</Btn>
@@ -395,6 +396,7 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
               <Req ok={counts.finish > 0}>결승선 {counts.finish}개</Req>
               <Req ok={!!verifiedNow || doc.status === 'published'}>{verifiedNow ? `테스트 완주 ${fmtMs(doc.verified!.ms)}` : doc.status === 'published' ? '출시됨 (수정 후 재검증 필요)' : '처음부터 완주 테스트'}</Req>
               <span className="small muted">체크포인트 {counts.cp} · 움직이는 발판 {counts.movers}/{MAP_LIMITS.maxMovers}</span>
+              {core?.warnings().map((w) => <span key={w} className="small ed-warn">⚠ {w}</span>)}
             </div>
             <div className="col" style={{ gap: 6 }}>
               <Btn size="sm" icon={doc.isPublic ? 'eye' : 'eye_off'} onClick={() => void toggleVisibility()}>{doc.isPublic ? '공개 맵' : '비공개 맵'}</Btn>
@@ -471,6 +473,8 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
               ['G', '격자 표시'],
               ['T / Shift+T', '처음부터 테스트 / 마우스 위치부터 테스트'],
               ['Ctrl+S', '저장'],
+              ['테스트: Shift / X / K', '러시 대시 (맵 설정에서 허용 시, 러시 오브로도 충전)'],
+              ['기믹 타일', '팔레트에 마우스를 올리면 설명이 나와요'],
             ].map(([k, v]) => (
               <div key={k} className="row" style={{ justifyContent: 'space-between', gap: 12, padding: '4px 0' }}>
                 <span className="kbd">{k}</span><span className="small muted" style={{ textAlign: 'right' }}>{v}</span>
@@ -552,7 +556,7 @@ function TestPlay({ data, settings, fromHere, look, name, onClose }: {
         create={(el) => {
           const view = new GameView(el, level, settings.theme);
           const run = new LocalRun(view, level, {
-            airJumps: settings.airJumps, look, name, countdown: false, startAt: fromHere,
+            airJumps: settings.airJumps, dashes: settings.dashes ?? 0, look, name, countdown: false, startAt: fromHere,
             onFinish: (r) => {
               const ms = Math.round(r.ticks * (1000 / 60));
               setDone({ ms, valid: r.valid, inputs: r.inputs });
@@ -574,7 +578,7 @@ function TestPlay({ data, settings, fromHere, look, name, onClose }: {
           <Btn size="sm" icon="refresh" onClick={() => { runRef.current?.reset(); setDone(null); }}>다시 (R)</Btn>
           <Btn size="sm" icon="editor" onClick={finish}>에디터로 (Esc)</Btn>
         </div>
-        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Esc</span>에디터로</div>
+        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Shift</span>러시 대시 <span className="kbd">Esc</span>에디터로</div>
         {done && (
           <div className="modal-bg" style={{ background: 'rgba(5,7,13,0.5)' }}>
             <div className="px col" style={{ padding: 20, width: 320, gap: 12, alignItems: 'center' }}>

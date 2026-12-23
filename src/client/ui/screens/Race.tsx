@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Btn, Icon, Avatar, fmtMs } from '../common.tsx';
 import { GameHost } from '../game/GameHost.tsx';
-import { useApp, go, setState, leaveRoom } from '../../state/app.ts';
+import { useApp, go, setState, leaveRoom, selfId } from '../../state/app.ts';
 import { GameView } from '../../game/view.ts';
 import { OnlineRace, type LiveRow } from '../../game/online.ts';
 import { audio } from '../../game/audio/audio.ts';
@@ -53,11 +53,11 @@ export function RaceScreen() {
   useEffect(() => {
     if (result) {
       audio.music('results');
-      const mine = result.rows.find((r) => r.userId === me?.profile.id);
+      const mine = result.rows.find((r) => r.userId === selfId());
       if (mine?.reward?.coins) setTimeout(() => audio.play('coin'), 900);
       if (mine?.reward?.item) setTimeout(() => audio.play('levelup'), 1300);
     }
-  }, [result?.raceId]);
+  }, [result?.raceId, result?.rows.find((r) => r.userId === selfId())?.reward?.coins]);
 
   if (!race || !me) {
     return (
@@ -66,7 +66,7 @@ export function RaceScreen() {
       </div>
     );
   }
-  const myId = me.profile.id;
+  const myId = selfId();
   const finished = result && result.raceId === race.start.raceId ? result : null;
 
   const toRoom = (pick?: boolean) => {
@@ -144,7 +144,7 @@ export function RaceScreen() {
             <div className="muted">{myRank === 1 ? '우승을 축하해요! 다른 플레이어는 10초 안에 들어와야 해요.' : '완주! 결과를 기다리는 중...'}</div>
           </div>
         )}
-        {(stale || conn !== 'online') && !finished && <div className="hud-box" style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', color: 'var(--accent2)' }}>서버와 연결이 불안정해요. 다시 연결하는 중...</div>}
+        {(stale || conn !== 'online') && !finished && <div className="hud-box" style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', color: 'var(--accent2)' }}>방장과의 연결이 불안정해요. 다시 연결하는 중...</div>}
         <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프</div>
         {finished && (
           <div className="modal-bg" style={{ background: 'rgba(5,7,13,0.7)' }}>

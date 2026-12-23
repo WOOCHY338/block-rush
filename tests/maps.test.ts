@@ -11,10 +11,18 @@ for (const m of OFFICIAL_MAPS) {
     assert.ok(v.ok, v.errors.join(', '));
     const level = new Level(m.data);
     const t0 = Date.now();
-    const inputs = solve(level, m.settings.airJumps);
+    const inputs = solve(level, m.settings.airJumps, { dashes: m.settings.dashes });
     assert.ok(inputs, 'bot could not finish the map');
-    const ticks = verifyRun(level, decodeInputs(encodeInputs(inputs!), 1e6)!, m.settings.airJumps);
+    const ticks = verifyRun(level, decodeInputs(encodeInputs(inputs!), 1e6)!, m.settings.airJumps, m.settings.dashes);
     assert.ok(ticks > 0, 'replay verification failed');
+    if (level.gimmicks || m.settings.dashes) assert.ok(level.gimmicks, 'gimmick maps use gimmick tiles');
     console.log(`  ${m.settings.name}: bot finished in ${(ticks / 60).toFixed(2)}s (search ${Date.now() - t0}ms)`);
   });
 }
+
+test('official map ids are unique and include the gimmick showcase maps', () => {
+  const ids = OFFICIAL_MAPS.map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ['off-rush-intro', 'off-switch-factory', 'off-portal-cave', 'off-rush-hour']) assert.ok(ids.includes(id), id);
+  for (const m of OFFICIAL_MAPS) assert.equal(typeof m.settings.dashes, 'number');
+});

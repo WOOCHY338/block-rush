@@ -1,11 +1,14 @@
 // Retention systems: attendance streaks, missions, shop, look and room rules (shared logic),
-// plus the same flows through the real HTTP API.
+// plus the compact map encodings used for Supabase storage.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newProfile, checkIn, addStat, missionView, claimMission, buy, equip, saveRoom, attendanceStatus } from '../src/shared/profile.ts';
 import { ATTENDANCE_REWARDS, getItem } from '../src/shared/cosmetics.ts';
-import { emptyMap, defaultSettings } from '../src/shared/map.ts';
-import { startServer, api } from './helpers.ts';
+import { emptyMap, decodeTiles, encodeTiles } from '../src/shared/map.ts';
+import { T } from '../src/shared/tiles.ts';
+import { OFFICIAL_MAPS } from '../src/shared/officialMaps.ts';
+import { compressMap, decompressMap, encodeMini, decodeMini, buildMini, MC, MINI_W, MINI_H } from '../src/client/net/mapcodec.ts';
+import { applyRaceResult, applyPlayCounters } from '../src/shared/profile.ts';
 
 const DAY = 86400_000;
 const T0 = Date.UTC(2026, 11, 1, 3); // noon in Korea
@@ -91,35 +94,58 @@ test('room layout is sanitized against owned items and room bounds', () => {
   assert.ok(clock.y <= 5, 'wall item stays on the wall');
 });
 
-test('HTTP API: register, check-in, shop, look, room, map save and visibility', async () => {
-  const srv = await startServer(3290);
-  try {
-    const reg = await api(srv.url, 'POST', '/auth/guest', { nickname: '경제테스터' });
-    assert.ok(reg.token, JSON.stringify(reg));
-    const tok = reg.token;
-    const dup = await api(srv.url, 'POST', '/auth/guest', { nickname: '경제테스터' });
-    assert.ok(dup.error, 'duplicate nickname refused');
-    const ci = await api(srv.url, 'POST', '/me/checkin', {}, tok);
-    assert.ok(ci.me.profile.coins > 100);
-    assert.ok((await api(srv.url, 'POST', '/me/checkin', {}, tok)).error, 'second check-in refused');
-    const b = await api(srv.url, 'POST', '/shop/buy', { itemId: 'h_band' }, tok);
-    assert.equal(b.me.profile.owned['h_band'], 1);
-    const l = await api(srv.url, 'POST', '/me/look', { look: { hat: 'h_band' } }, tok);
-    assert.equal(l.me.profile.look.hat, 'h_band');
-    const unauth = await api(srv.url, 'POST', '/shop/buy', { itemId: 'h_band' });
-    assert.ok(unauth.error, 'requires auth');
-    // drafts: save, hide, delete
-    const m = await api(srv.url, 'POST', '/maps', { settings: { ...defaultSettings(), name: '테스트 맵' }, data: emptyMap(40, 14), thumbnail: null }, tok);
-    assert.equal(m.map.status, 'draft');
-    const pub = await api(srv.url, 'POST', `/maps/${m.map.id}/publish`, { inputs: '0 3c' }, tok);
-    assert.ok(pub.error, 'publishing without a verified clear is refused');
-    const vis = await api(srv.url, 'POST', `/maps/${m.map.id}/visibility`, { isPublic: false }, tok);
-    assert.equal(vis.map.isPublic, false);
-    const del = await api(srv.url, 'DELETE', `/maps/${m.map.id}`, undefined, tok);
-    assert.ok(!del.error);
-    const gone = await api(srv.url, 'GET', `/maps/${m.map.id}`, undefined, tok);
-    assert.ok(gone.error);
-  } finally {
-    await srv.stop();
+test('race rewards are applied by each client to its own profile', () => {
+  const p = newProfile('u5', 'racer', T0);
+  const c0 = p.coins;
+  applyPlayCounters(p, { jumps: 30, pads: 2, checkpoints: 1 }, T0);
+  const r = applyRaceResult(p, 1, true, 4, T0);
+  assert.ok(r.coins > 0 && p.coins === c0 + r.coins);
+  assert.equal(p.stats.wins, 1);
+  assert.equal(p.stats.jumps, 30);
+  const solo = applyRaceResult(newProfile('u6', 'solo', T0), 1, true, 1, T0);
+  assert.ok(solo.xp < r.xp, 'single-player races give less');
+});
+
+test('map data compression round trip (deflate-raw + base64) is much smaller than JSON', async () => {
+  for (const m of OFFICIAL_MAPS) {
+    const z = await compressMap(m.data);
+    assert.ok(z.startsWith('z1:'));
+    assert.ok(z.length < JSON.stringify(m.data).length, 'compressed is smaller');
+    assert.ok(z.length < 49152, 'fits the DB size check');
+    assert.deepEqual(await decompressMap(z), m.data);
   }
+  const plain = emptyMap(40, 14);
+  assert.deepEqual(await decompressMap('j1:' + JSON.stringify(plain)), plain);
+});
+
+test('mini preview encodes a 64x28 tile-class window around the start and decodes back', () => {
+  for (const m of OFFICIAL_MAPS) {
+    const s = encodeMini(m.data);
+    assert.match(s, /^m1:\d+x\d+:/);
+    assert.ok(s.length < 4096, `mini is tiny (${s.length})`);
+    const d = decodeMini(s)!;
+    const b = buildMini(m.data);
+    assert.equal(d.w, b.w);
+    assert.equal(d.h, b.h);
+    assert.deepEqual([...d.cells], [...b.cells]);
+    assert.ok(d.cells.includes(MC.START), 'start is inside the window');
+    assert.ok(d.cells.includes(MC.SOLID));
+  }
+  // small map: window shrinks to the map
+  const small = emptyMap(30, 12);
+  const d = decodeMini(encodeMini(small))!;
+  assert.equal(d.w, 30);
+  assert.equal(d.h, 12);
+  // big map: window is clamped inside the map and follows the start point
+  const big = emptyMap(300, 60);
+  const tiles = decodeTiles(big.tiles, 300 * 60);
+  tiles.fill(0, 0);
+  tiles[40 * 300 + 200] = T.START;
+  big.tiles = encodeTiles(tiles);
+  const bm = buildMini(big);
+  assert.equal(bm.w, MINI_W);
+  assert.equal(bm.h, MINI_H);
+  assert.equal(bm.cells.indexOf(MC.START) % MINI_W, 12);
+  assert.equal(decodeMini('m1:2x2:A5'), null, 'overflow rejected');
+  assert.equal(decodeMini('garbage'), null);
 });

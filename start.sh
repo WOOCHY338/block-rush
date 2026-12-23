@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# BLOCK RUSH: install (first run), build the client, start the server on :3210
+# BLOCK RUSH: install (first run) and run the client with Vite on :5173.
+# Rooms (공방) are peer-to-peer, so there is no game server to start.
 cd "$(dirname "$0")"
 [ -d node_modules ] || npm install
-npm run build && node src/server/index.ts
+exec npx vite --port 5173 "$@"

@@ -90,7 +90,7 @@ export function SoloScreen({ id }: { id: string }) {
         create={(el) => {
           const level = new Level(map.data);
           const view = new GameView(el, level, map.theme);
-          const run = new LocalRun(view, level, { airJumps: map.airJumps, look: me.profile.look, name: me.profile.nickname, countdown: true, onFinish: (r) => void onFinish(r) });
+          const run = new LocalRun(view, level, { airJumps: map.airJumps, dashes: (map as { dashes?: number }).dashes ?? 0, look: me.profile.look, name: me.profile.nickname, countdown: true, onFinish: (r) => void onFinish(r) });
           runRef.current = run;
           return { view, input: run.input, frame: (dt) => run.frame(dt), destroy: () => run.destroy() };
         }}
@@ -126,7 +126,7 @@ export function SoloScreen({ id }: { id: string }) {
           <Btn size="sm" icon="close" onClick={() => back()}>나가기</Btn>
         </div>
         {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
-        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Esc</span>일시정지</div>
+        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Shift</span>러시 대시 <span className="kbd">Esc</span>일시정지</div>
         {paused && !result && (
           <div className="modal-bg">
             <div className="px col" style={{ padding: 18, width: 280, gap: 10 }}>

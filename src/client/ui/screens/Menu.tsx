@@ -6,6 +6,7 @@ import { getTileSprite } from '../../game/art/world.ts';
 import { getCharFrame, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from '../../game/art/character.ts';
 import { T } from '../../../shared/tiles.ts';
 import { audio } from '../../game/audio/audio.ts';
+import { net } from '../../net/socket.ts';
 import type { UiIcon } from '../../game/art/icons.ts';
 
 /** Little diorama: the player's character idling / hopping on a strip of ground. */
@@ -76,6 +77,7 @@ export function Menu() {
   if (!me) return null;
   const lv = levelFromXp(me.profile.xp);
   const online = backend?.mode === 'online';
+  const rooms = net.available();
   const missionsDone = me.missions.list.filter((m) => m.progress >= m.goal).length;
   const claimable = me.missions.list.some((m) => m.progress >= m.goal && !m.claimed) || (missionsDone === 3 && !me.missions.bonusClaimed && me.missions.list.every((m) => m.claimed));
 
@@ -121,8 +123,8 @@ export function Menu() {
           </div>
         </div>
         <div className="menu-right">
-          <MenuButton main icon="users" title="공방 입장" desc={online ? '방을 만들거나 참가해 최대 8명과 레이스' : '온라인 서버에 연결하면 이용할 수 있어요'}
-            disabled={!online} onClick={() => go({ name: 'lobby' })} tag={online ? undefined : '오프라인'} />
+          <MenuButton main icon="users" title="공방 입장" desc={rooms ? '방을 만들거나 참가해 최대 8명과 레이스' : 'Supabase를 연결하면 이용할 수 있어요'}
+            disabled={!rooms} onClick={() => go({ name: 'lobby' })} tag={rooms ? undefined : '오프라인'} />
           <MenuButton icon="maps" title="유저맵" desc="인기 · 최신 · 추천 맵 탐색과 혼자 달리기" onClick={() => go({ name: 'maps' })} />
           <MenuButton icon="editor" title="맵 제작" desc="나만의 코스를 만들고 공유하기" onClick={() => { sessionStorage.setItem('br.mapsTab', 'mine'); go({ name: 'maps' }); }} />
           <MenuButton icon="shop" title="상점" desc="캐릭터 색 · 모자 · 액세서리 · 가구" onClick={() => go({ name: 'shop' })} />
@@ -133,7 +135,7 @@ export function Menu() {
               {note} <a href="#" className="cyan" onClick={(e) => { e.preventDefault(); go({ name: 'settings' }); }}>서버 설정</a>
             </div>
           )}
-          {online && conn !== 'online' && <div className="small gold">서버와 다시 연결하는 중...</div>}
+          {online && conn !== 'online' && <div className="small gold">Supabase와 다시 연결하는 중...</div>}
           <Btn variant="ghost" size="sm" icon="info" onClick={() => toast('이동: A/D 또는 ←/→ · 점프: Space/W/↑ · 길게 누르면 더 높이 점프', 'info')}>조작법</Btn>
         </div>
       </div>

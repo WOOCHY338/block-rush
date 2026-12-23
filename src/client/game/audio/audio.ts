@@ -16,7 +16,8 @@ import type { BgmId } from '../../../shared/tiles.ts';
 export type Sfx =
   | 'jump' | 'airjump' | 'land' | 'pad' | 'die' | 'respawn' | 'checkpoint' | 'finish' | 'win'
   | 'count' | 'go' | 'tick' | 'click' | 'hover' | 'coin' | 'buy' | 'error' | 'chat' | 'join'
-  | 'leave' | 'ready' | 'place' | 'erase' | 'undo' | 'levelup' | 'open';
+  | 'leave' | 'ready' | 'place' | 'erase' | 'undo' | 'levelup' | 'open'
+  | 'dash' | 'break' | 'crumble' | 'switch' | 'orb' | 'portal' | 'boost';
 export type MusicId = BgmId | 'menu' | 'results';
 
 interface Volumes { master: number; sfx: number; music: number }
@@ -288,6 +289,42 @@ const SFX: Record<Sfx, SfxDef> = {
     tone(s, { w: 'triangle', f: midi(60), at: 0.33, d: 0.55, h: 0.2, v: 0.18 });
     [100, 103, 108].forEach((m, i) => tone(s, { w: 'sine', f: midi(m), at: 0.36 + i * 0.08, d: 0.2, v: 0.04 }));
   }],
+  dash: [0.24, (s) => {
+    // whoosh: rising noise sweep + punchy pulse drop
+    noise(s, { type: 'bandpass', f: 700, f2: 4200, q: 1.2, d: 0.2, v: 0.32, a: 0.004 });
+    tone(s, { w: 'p12', f: 1400, f2: 380, sd: 0.1, d: 0.12, v: 0.09 });
+    tone(s, { w: 'sine', f: 180, f2: 70, d: 0.1, v: 0.3, a: 0.002 });
+  }],
+  break: [0.42, (s) => {
+    noise(s, { type: 'lowpass', f: 3200, f2: 200, d: 0.36, v: 0.6, a: 0.001 });
+    noise(s, { type: 'bandpass', f: 1800, q: 3, at: 0.04, d: 0.12, v: 0.25 });
+    noise(s, { type: 'bandpass', f: 1200, q: 3, at: 0.1, d: 0.1, v: 0.18 });
+    tone(s, { w: 'sine', f: 120, f2: 40, d: 0.22, v: 0.55, a: 0.001 });
+  }],
+  crumble: [0.36, (s) => {
+    noise(s, { type: 'lowpass', f: 900, f2: 160, d: 0.32, v: 0.35, a: 0.02 });
+    for (let i = 0; i < 4; i++) noise(s, { type: 'bandpass', f: 600 + i * 220, q: 4, at: i * 0.05, d: 0.05, v: 0.12 });
+  }],
+  switch: [0.2, (s) => {
+    tone(s, { w: 'square', f: 1200, d: 0.03, v: 0.06, a: 0.001, lp: 4000 });
+    tone(s, { w: 'p25', f: midi(79), at: 0.03, d: 0.08, h: 0.02, v: 0.1 });
+    tone(s, { w: 'p25', f: midi(74), at: 0.09, d: 0.1, h: 0.02, v: 0.1 });
+  }],
+  orb: [0.4, (s) => {
+    [84, 88, 91, 96].forEach((m, i) => tone(s, { w: 'sine', f: midi(m), at: i * 0.035, d: 0.2, v: 0.08 }));
+    tone(s, { w: 'p12', f: midi(96), at: 0.12, d: 0.25, v: 0.04, vib: [9, 30] });
+  }],
+  portal: [0.5, (s) => {
+    tone(s, { w: 'triangle', f: 220, f2: 1400, sd: 0.25, d: 0.32, v: 0.2, vib: [14, 80] });
+    tone(s, { w: 'sine', f: 1800, f2: 300, at: 0.18, d: 0.3, v: 0.06 });
+    noise(s, { type: 'bandpass', f: 400, f2: 3000, q: 2, d: 0.3, v: 0.08, a: 0.05 });
+  }],
+  boost: [0.3, (s) => {
+    tone(s, { w: 'sawtooth', f: 200, f2: 900, sd: 0.15, d: 0.2, v: 0.08, lp: 2500 });
+    tone(s, { w: 'p25', f: midi(76), at: 0.02, d: 0.08, v: 0.08 });
+    tone(s, { w: 'p25', f: midi(83), at: 0.07, d: 0.14, v: 0.08 });
+    noise(s, { type: 'highpass', f: 2500, d: 0.18, v: 0.1, a: 0.01 });
+  }],
   open: [0.2, (s) => {
     noise(s, { type: 'bandpass', f: 500, f2: 2800, q: 1.4, d: 0.17, a: 0.07, v: 0.09 });
     tone(s, { w: 'sine', f: 300, f2: 600, d: 0.1, v: 0.03, a: 0.02 });
@@ -295,7 +332,7 @@ const SFX: Record<Sfx, SfxDef> = {
 };
 
 /** Sfx that get ±3% random pitch so repeats don't sound machine-gunned. */
-const VARY = new Set<Sfx>(['jump', 'airjump', 'land', 'pad', 'place', 'erase', 'hover', 'click', 'chat', 'coin', 'die']);
+const VARY = new Set<Sfx>(['jump', 'airjump', 'land', 'pad', 'place', 'erase', 'hover', 'click', 'chat', 'coin', 'die', 'dash', 'break', 'crumble', 'boost']);
 
 // ───────────────────────────────── music ─────────────────────────────────
 

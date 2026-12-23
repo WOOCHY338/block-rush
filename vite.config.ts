@@ -4,9 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const SERVER = process.env.BR_SERVER ?? 'http://localhost:3210';
-
-// base './' so the same build works on GitHub Pages (sub-path) and on the game server.
+// base './' so the same build works on GitHub Pages (sub-path) and locally.
 export default defineConfig({
   root: path.join(here, 'src/client'),
   base: './',
@@ -16,9 +14,5 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
-    proxy: {
-      '/api': SERVER,
-      '/socket.io': { target: SERVER.replace('http', 'ws'), ws: true },
-    },
   },
 });

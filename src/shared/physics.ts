@@ -1,7 +1,7 @@
 // Deterministic fixed-step platformer physics (60 ticks/s), shared by client prediction,
-// local play and the authoritative server. Only + - * / and floor/abs/min/max are used so
+// local play and the authoritative host. Only + - * / and floor/abs/min/max are used so
 // results are bit-identical across JS engines.
-import { TILE, T, hazardBox } from './tiles.ts';
+import { TILE, T, IS_DYN, hazardBox } from './tiles.ts';
 import { Level, moverPos, MOVER_THICK } from './map.ts';
 
 export const TICK_RATE = 60;
@@ -10,6 +10,9 @@ export const TICK_MS = 1000 / TICK_RATE;
 export const IN_LEFT = 1;
 export const IN_RIGHT = 2;
 export const IN_JUMP = 4;
+export const IN_DASH = 8;
+/** All valid input bits (left/right/jump/dash). */
+export const INPUT_MASK = 15;
 
 export const EV_JUMP = 1;
 export const EV_LAND = 2;
@@ -19,6 +22,13 @@ export const EV_RESPAWN = 16;
 export const EV_CHECKPOINT = 32;
 export const EV_FINISH = 64;
 export const EV_AIRJUMP = 128;
+export const EV_DASH = 256;
+export const EV_BREAK = 512;
+export const EV_ORB = 1024;
+export const EV_SWITCH = 2048;
+export const EV_PORTAL = 4096;
+export const EV_BOOST = 8192;
+export const EV_CRUMBLE = 16384;
 
 export const P = {
   W: 10,
@@ -41,6 +51,19 @@ export const P = {
   COYOTE: 6,
   BUFFER: 7,
   DEAD_TICKS: 40,
+  // BLOCK RUSH gimmicks
+  DASH_TICKS: 10,
+  DASH_VEL: 6.4,
+  OVER_DECAY_GROUND: 0.08,
+  OVER_DECAY_AIR: 0.04,
+  BOOST_VEL: 6.5,
+  CONVEYOR: 1.0,
+  CRUMBLE_SHAKE: 30,
+  CRUMBLE_GONE: 150,
+  ORB_GONE: 150,
+  SWITCH_CD: 20,
+  BEAT_PERIOD: 120,
+  BEAT_WARN: 30,
 };
 
 export interface PlayerState {
@@ -62,6 +85,17 @@ export interface PlayerState {
   finished: boolean;
   airTicks: number;
   boost: boolean; // launched by a pad: jump-cut gravity disabled while rising
+  // --- BLOCK RUSH gimmick state (per player: every racer has their own world)
+  dash: number; // RUSH dash charges
+  dashT: number; // ticks left in the current dash (0 = not dashing)
+  dashDir: number; // 1 / -1
+  dheld: boolean; // dash held last tick (edge detection)
+  sw: number; // ON/OFF switch state: 0 = red solid, 1 = blue solid
+  cpSw: number; // switch state saved at the last checkpoint
+  swCd: number; // switch toggle cooldown
+  portalLock: number; // portal tile index the player must leave before it works again (-1 none)
+  gone: number[]; // flat [tileIdx, untilTick(-1 = until respawn)] of broken/crumbled/collected tiles
+  crumb: number[]; // flat [tileIdx, breakTick] of crumble blocks that are shaking
 }
 
 export function spawnState(level: Level): PlayerState {
@@ -71,11 +105,28 @@ export function spawnState(level: Level): PlayerState {
     vx: 0, vy: 0, face: 1, grounded: false, coyote: 0, buf: 0, held: false,
     airJumps: 0, riding: -1, dead: 0,
     cpX: level.startX, cpY: level.startY, cpTile: -1, finished: false, airTicks: 0, boost: false,
+    dash: 0, dashT: 0, dashDir: 1, dheld: false, sw: 0, cpSw: 0, swCd: 0, portalLock: -1, gone: [], crumb: [],
   };
 }
 
 export function cloneState(s: PlayerState): PlayerState {
-  return { ...s };
+  return { ...s, gone: s.gone ? s.gone.slice() : [], crumb: s.crumb ? s.crumb.slice() : [] };
+}
+
+/** Fill in gimmick fields missing from older serialised states (network resume). */
+export function normalizeState(s: PlayerState): PlayerState {
+  const d = s as Partial<PlayerState>;
+  if (!Array.isArray(d.gone)) s.gone = [];
+  if (!Array.isArray(d.crumb)) s.crumb = [];
+  if (typeof d.dash !== 'number') s.dash = 0;
+  if (typeof d.dashT !== 'number') s.dashT = 0;
+  if (typeof d.dashDir !== 'number') s.dashDir = 1;
+  if (typeof d.dheld !== 'boolean') s.dheld = false;
+  if (typeof d.sw !== 'number') s.sw = 0;
+  if (typeof d.cpSw !== 'number') s.cpSw = 0;
+  if (typeof d.swCd !== 'number') s.swCd = 0;
+  if (typeof d.portalLock !== 'number') s.portalLock = -1;
+  return s;
 }
 
 function approach(v: number, target: number, amt: number): number {
@@ -84,6 +135,69 @@ function approach(v: number, target: number, amt: number): number {
 
 const EPS = 0.001;
 
+// ---------------------------------------------------------------------------
+// Gimmick helpers (pure; also used by the renderer)
+
+/** Beat block phase for a race tick: 0 = A solid, 1 = B solid. */
+export function beatPhase(tick: number): number {
+  const n = Math.floor(tick / P.BEAT_PERIOD);
+  return ((n % 2) + 2) % 2;
+}
+
+/** Ticks until the beat blocks switch. */
+export function beatLeft(tick: number): number {
+  const r = ((tick % P.BEAT_PERIOD) + P.BEAT_PERIOD) % P.BEAT_PERIOD;
+  return P.BEAT_PERIOD - r;
+}
+
+/** Is a tile removed from this player's world (broken / crumbled / collected)? */
+export function isGone(s: PlayerState, idx: number): boolean {
+  const g = s.gone;
+  for (let i = 0; i < g.length; i += 2) if (g[i] === idx) return true;
+  return false;
+}
+
+/** Tick at which a shaking crumble block breaks, or -1. */
+export function crumbleAt(s: PlayerState, idx: number): number {
+  const c = s.crumb;
+  for (let i = 0; i < c.length; i += 2) if (c[i] === idx) return c[i + 1];
+  return -1;
+}
+
+function addGone(s: PlayerState, idx: number, until: number): void {
+  if (!isGone(s, idx)) s.gone.push(idx, until);
+}
+
+/** Would this dynamic tile be solid for the player (ignoring the overlap rule)? */
+export function dynSolid(t: number, s: PlayerState | null, idx: number, tick: number): boolean {
+  switch (t) {
+    case T.CRUMBLE:
+    case T.CRACKED:
+      return !s || !isGone(s, idx);
+    case T.SW_RED: return (s ? s.sw : 0) === 0;
+    case T.SW_BLUE: return (s ? s.sw : 0) === 1;
+    case T.BEAT_A: return beatPhase(tick) === 0;
+    case T.BEAT_B: return beatPhase(tick) === 1;
+  }
+  return false;
+}
+
+// Per-step context (step() is synchronous, so module scratch state is safe and deterministic).
+let cs: PlayerState = null as unknown as PlayerState;
+let ctick = 0;
+const ign: number[] = []; // dynamic solids the player overlapped at the start of this tick
+
+function solidP(level: Level, tx: number, ty: number): boolean {
+  if (level.solid(tx, ty)) return true;
+  if (tx < 0 || tx >= level.w || ty < 0 || ty >= level.h) return false;
+  const idx = ty * level.w + tx;
+  const t = level.tiles[idx];
+  if (!IS_DYN[t]) return false;
+  if (!dynSolid(t, cs, idx, ctick)) return false;
+  for (let i = 0; i < ign.length; i++) if (ign[i] === idx) return false;
+  return true;
+}
+
 function hitsSolid(level: Level, x: number, y: number, w: number, h: number): boolean {
   const x0 = Math.floor(x / TILE), x1 = Math.floor((x + w - EPS) / TILE);
   const y0 = Math.floor(y / TILE), y1 = Math.floor((y + h - EPS) / TILE);
@@ -91,16 +205,43 @@ function hitsSolid(level: Level, x: number, y: number, w: number, h: number): bo
   return false;
 }
 
+function overlapsTile(s: PlayerState, level: Level, idx: number, inset: number): boolean {
+  const tx = idx % level.w, ty = Math.floor(idx / level.w);
+  const px = tx * TILE, py = ty * TILE;
+  return s.x < px + TILE - inset && s.x + P.W > px + inset && s.y < py + TILE - inset && s.y + P.H > py + inset;
+}
+
+function toggleSwitch(s: PlayerState): number {
+  if (s.swCd > 0) return 0;
+  s.sw = s.sw ? 0 : 1;
+  s.swCd = P.SWITCH_CD;
+  return EV_SWITCH;
+}
+
+function resetWorld(s: PlayerState, dashesAllowed: number): void {
+  s.gone.length = 0;
+  s.crumb.length = 0;
+  s.sw = s.cpSw;
+  s.swCd = 0;
+  s.dash = dashesAllowed;
+  s.dashT = 0;
+  s.portalLock = -1;
+}
+
 /**
- * Advance one player by one tick. `tick` is the race tick (drives moving platforms).
+ * Advance one player by one tick. `tick` is the race tick (drives moving platforms and beat blocks).
  * Returns event bit flags.
  */
-export function step(level: Level, s: PlayerState, input: number, tick: number, airJumpsAllowed: number): number {
+export function step(level: Level, s: PlayerState, input: number, tick: number, airJumpsAllowed: number, dashesAllowed = 0): number {
   let ev = 0;
+  cs = s;
+  ctick = tick;
+  ign.length = 0;
   if (s.finished) {
     // keep a little momentum, slow to a stop on the ground
     s.vx = approach(s.vx, 0, 0.12);
     input = 0;
+    s.dashT = 0;
   }
 
   if (s.dead > 0) {
@@ -114,9 +255,40 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
       s.y = s.cpY - P.H;
       s.vx = 0; s.vy = 0; s.grounded = false; s.riding = -1; s.coyote = 0; s.buf = 0;
       s.airJumps = airJumpsAllowed; s.boost = false;
+      resetWorld(s, dashesAllowed);
       ev |= EV_RESPAWN;
     }
     return ev;
+  }
+
+  // --- world timers (only maps with gimmicks ever fill these)
+  if (s.swCd > 0) s.swCd--;
+  if (s.crumb.length) {
+    for (let i = 0; i < s.crumb.length; ) {
+      if (tick >= s.crumb[i + 1]) {
+        addGone(s, s.crumb[i], tick + P.CRUMBLE_GONE);
+        s.crumb.splice(i, 2);
+        ev |= EV_CRUMBLE;
+      } else i += 2;
+    }
+  }
+  if (s.gone.length) {
+    for (let i = 0; i < s.gone.length; ) {
+      const until = s.gone[i + 1];
+      if (until >= 0 && tick >= until && !overlapsTile(s, level, s.gone[i], 0)) s.gone.splice(i, 2);
+      else i += 2;
+    }
+  }
+  if (level.gimmicks) {
+    // dynamic solids already overlapping the player never trap it
+    const x0 = Math.floor(s.x / TILE), x1 = Math.floor((s.x + P.W - EPS) / TILE);
+    const y0 = Math.floor(s.y / TILE), y1 = Math.floor((s.y + P.H - EPS) / TILE);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      if (tx < 0 || tx >= level.w || ty < 0 || ty >= level.h) continue;
+      const idx = ty * level.w + tx;
+      const t = level.tiles[idx];
+      if (IS_DYN[t] && dynSolid(t, s, idx, tick)) ign.push(idx);
+    }
   }
 
   // --- ride moving platform
@@ -125,24 +297,57 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
     if (m) {
       const a = moverPos(m, tick - 1), b = moverPos(m, tick);
       const dx = b.x - a.x, dy = b.y - a.y;
-      if (dx !== 0) moveX(level, s, dx);
+      if (dx !== 0) ev |= moveX(level, s, dx, false);
       s.y += dy;
+    }
+  } else if (s.grounded && level.gimmicks) {
+    // --- conveyor belts carry grounded players
+    const ty = Math.floor((s.y + P.H + 0.5) / TILE);
+    const x0 = Math.floor(s.x / TILE), x1 = Math.floor((s.x + P.W - EPS) / TILE);
+    for (let tx = x0; tx <= x1; tx++) {
+      const t = level.get(tx, ty);
+      if (t === T.CONVEYOR_R || t === T.CONVEYOR_L) {
+        ev |= moveX(level, s, t === T.CONVEYOR_R ? P.CONVEYOR : -P.CONVEYOR, false);
+        break;
+      }
     }
   }
 
   const left = (input & IN_LEFT) !== 0, right = (input & IN_RIGHT) !== 0;
   const jump = (input & IN_JUMP) !== 0;
+  const dashBtn = (input & IN_DASH) !== 0;
   const dir = (right ? 1 : 0) - (left ? 1 : 0);
 
+  // --- RUSH dash
+  if (dashBtn && !s.dheld && s.dash > 0 && s.dashT === 0) {
+    const d = dir !== 0 ? dir : s.face;
+    s.dash--;
+    s.dashT = P.DASH_TICKS;
+    s.dashDir = d;
+    s.face = d;
+    s.vy = 0;
+    s.boost = false;
+    ev |= EV_DASH;
+  }
+  s.dheld = dashBtn;
+
   // --- horizontal
-  if (dir !== 0) {
+  const over = Math.abs(s.vx) > P.MAX_RUN;
+  if (s.dashT > 0) {
+    s.vx = s.dashDir * P.DASH_VEL;
+  } else if (dir !== 0) {
     s.face = dir;
-    if (s.grounded) {
+    if (over && Math.sign(s.vx) === dir) {
+      // momentum overflow: keep the extra speed and bleed it off slowly
+      s.vx = approach(s.vx, dir * P.MAX_RUN, s.grounded ? P.OVER_DECAY_GROUND : P.OVER_DECAY_AIR);
+    } else if (s.grounded) {
       const turning = s.vx !== 0 && Math.sign(s.vx) !== dir;
       s.vx = approach(s.vx, dir * P.MAX_RUN, turning ? P.TURN_ACCEL : P.GROUND_ACCEL);
     } else {
       s.vx = approach(s.vx, dir * P.MAX_RUN, Math.sign(s.vx) !== dir ? P.AIR_ACCEL * 1.4 : P.AIR_ACCEL);
     }
+  } else if (over) {
+    s.vx = approach(s.vx, Math.sign(s.vx) * P.MAX_RUN, s.grounded ? P.OVER_DECAY_GROUND : P.OVER_DECAY_AIR);
   } else {
     s.vx = approach(s.vx, 0, s.grounded ? P.GROUND_DECEL : P.AIR_DECEL);
   }
@@ -150,32 +355,41 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
   // --- jump buffering / coyote
   if (jump && !s.held) s.buf = P.BUFFER;
   else if (s.buf > 0) s.buf--;
-  if (s.grounded) { s.coyote = P.COYOTE; s.airJumps = airJumpsAllowed; }
-  else if (s.coyote > 0) s.coyote--;
+  if (s.grounded) {
+    s.coyote = P.COYOTE; s.airJumps = airJumpsAllowed;
+    if (s.dashT === 0 && s.dash < dashesAllowed) s.dash = dashesAllowed;
+  } else if (s.coyote > 0) s.coyote--;
 
   if (s.buf > 0) {
     if (s.coyote > 0) {
       s.vy = P.JUMP_VEL;
       s.buf = 0; s.coyote = 0; s.grounded = false; s.riding = -1; s.boost = false;
+      s.dashT = 0; // dash-jump: keeps the dash speed as momentum
       ev |= EV_JUMP;
     } else if (s.airJumps > 0 && jump && !s.held) {
       s.vy = P.AIR_JUMP_VEL;
       s.airJumps--; s.buf = 0;
+      s.dashT = 0;
       ev |= EV_AIRJUMP;
     }
   }
 
-  // --- gravity (variable jump height, apex hang, fast fall)
-  let g = P.GRAVITY;
-  if (s.vy > 0) g *= P.FALL_MULT;
-  else if (s.vy < 0 && !jump && !s.boost) g *= P.CUT_MULT;
-  if (s.vy >= 0) s.boost = false;
-  if (jump && Math.abs(s.vy) < P.APEX_RANGE) g *= P.APEX_MULT;
-  s.vy = Math.min(s.vy + g, P.MAX_FALL);
+  // --- gravity (variable jump height, apex hang, fast fall); none while dashing
+  if (s.dashT > 0) {
+    s.vy = 0;
+    s.dashT--;
+  } else {
+    let g = P.GRAVITY;
+    if (s.vy > 0) g *= P.FALL_MULT;
+    else if (s.vy < 0 && !jump && !s.boost) g *= P.CUT_MULT;
+    if (s.vy >= 0) s.boost = false;
+    if (jump && Math.abs(s.vy) < P.APEX_RANGE) g *= P.APEX_MULT;
+    s.vy = Math.min(s.vy + g, P.MAX_FALL);
+  }
   s.held = jump;
 
   // --- move & collide
-  moveX(level, s, s.vx);
+  ev |= moveX(level, s, s.vx, true);
   const wasGrounded = s.grounded;
   const prevBottom = s.y + P.H;
   s.y += s.vy;
@@ -187,10 +401,13 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
     const ty = Math.floor((bottom - EPS) / TILE);
     for (let tx = x0; tx <= x1; tx++) {
       const top = ty * TILE;
-      if (level.solid(tx, ty) || (level.oneWay(tx, ty) && prevBottom <= top + EPS)) {
+      if (solidP(level, tx, ty) || (level.oneWay(tx, ty) && prevBottom <= top + EPS)) {
         s.y = top - P.H; s.vy = 0; s.grounded = true;
         break;
       }
+    }
+    if (s.grounded && !wasGrounded && level.gimmicks) {
+      for (let tx = x0; tx <= x1; tx++) if (level.get(tx, ty) === T.SWITCH) { ev |= toggleSwitch(s); break; }
     }
     // moving platforms (top surface only)
     if (!s.grounded) {
@@ -209,8 +426,11 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
   } else if (s.vy < 0) {
     const ty = Math.floor(s.y / TILE);
     for (let tx = x0; tx <= x1; tx++) {
-      if (level.solid(tx, ty)) {
+      if (solidP(level, tx, ty)) {
         s.y = (ty + 1) * TILE; s.vy = 0;
+        if (level.gimmicks) {
+          for (let k = x0; k <= x1; k++) if (level.get(k, ty) === T.SWITCH) { ev |= toggleSwitch(s); break; }
+        }
         break;
       }
     }
@@ -218,7 +438,7 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
     // vy == 0: check support below (walking off ledges / standing)
     const ty = Math.floor((s.y + P.H + 0.5) / TILE);
     for (let tx = x0; tx <= x1; tx++) {
-      if ((level.solid(tx, ty) || level.oneWay(tx, ty)) && Math.abs(s.y + P.H - ty * TILE) < 0.6) {
+      if ((solidP(level, tx, ty) || level.oneWay(tx, ty)) && Math.abs(s.y + P.H - ty * TILE) < 0.6) {
         s.grounded = true; break;
       }
     }
@@ -234,11 +454,23 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
   if (s.grounded && !wasGrounded && s.airTicks > 2) ev |= EV_LAND;
   s.airTicks = s.grounded ? 0 : s.airTicks + 1;
 
-  // --- triggers (hazards, pads, checkpoints, finish)
+  // --- crumble blocks start shaking under the player's feet
+  if (s.grounded && s.riding < 0 && level.gimmicks) {
+    const ty = Math.floor((s.y + P.H + 0.5) / TILE);
+    for (let tx = x0; tx <= x1; tx++) {
+      if (level.get(tx, ty) !== T.CRUMBLE) continue;
+      const idx = ty * level.w + tx;
+      if (!isGone(s, idx) && crumbleAt(s, idx) < 0) s.crumb.push(idx, tick + P.CRUMBLE_SHAKE);
+    }
+  }
+
+  // --- triggers (hazards, pads, checkpoints, finish, gimmick pickups)
+  if (s.portalLock >= 0 && !overlapsTile(s, level, s.portalLock, 3)) s.portalLock = -1;
   const tx0 = Math.floor(s.x / TILE), tx1 = Math.floor((s.x + P.W - EPS) / TILE);
   const ty0 = Math.floor(s.y / TILE), ty1 = Math.floor((s.y + P.H - EPS) / TILE);
   let die = false;
-  for (let ty = ty0; ty <= ty1 && !die; ty++) {
+  let teleported = false;
+  for (let ty = ty0; ty <= ty1 && !die && !teleported; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
       const t = level.get(tx, ty);
       if (t === 0) continue;
@@ -250,7 +482,7 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
         const padTop = ty * TILE + TILE - 5;
         if (s.vy >= 0 && s.y + P.H >= padTop && s.x + P.W > tx * TILE + 1 && s.x < tx * TILE + TILE - 1) {
           s.vy = P.PAD_VEL; s.grounded = false; s.riding = -1; s.coyote = 0; s.buf = 0;
-          s.airJumps = airJumpsAllowed; s.boost = true;
+          s.airJumps = airJumpsAllowed; s.boost = true; s.dashT = 0;
           ev |= EV_PAD;
         }
       } else if (t === T.CHECKPOINT) {
@@ -259,11 +491,39 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
           s.cpTile = idx;
           s.cpX = tx * TILE + TILE / 2;
           s.cpY = (ty + 1) * TILE;
+          s.cpSw = s.sw;
           ev |= EV_CHECKPOINT;
         }
       } else if (t === T.FINISH && !s.finished) {
         s.finished = true;
         ev |= EV_FINISH;
+      } else if (t === T.BOOST_R || t === T.BOOST_L) {
+        if (s.grounded && s.y + P.H >= (ty + 1) * TILE - 2 && s.x + P.W > tx * TILE + 1 && s.x < tx * TILE + TILE - 1) {
+          const d = t === T.BOOST_R ? 1 : -1;
+          const target = d * P.BOOST_VEL;
+          if (Math.abs(s.vx - target) > 0.5) ev |= EV_BOOST;
+          s.vx = target; s.face = d; s.dashT = 0;
+        }
+      } else if (t === T.DASH_ORB) {
+        const idx = ty * level.w + tx;
+        if (s.dash === 0 && overlapsTile(s, level, idx, 3) && !isGone(s, idx)) {
+          s.dash = 1;
+          addGone(s, idx, tick + P.ORB_GONE);
+          ev |= EV_ORB;
+        }
+      } else if (t === T.PORTAL_A || t === T.PORTAL_B) {
+        const idx = ty * level.w + tx;
+        const dest = level.portals.get(idx);
+        if (dest !== undefined && idx !== s.portalLock && overlapsTile(s, level, idx, 3)) {
+          const dx = dest % level.w, dy = Math.floor(dest / level.w);
+          s.x = dx * TILE + TILE / 2 - P.W / 2;
+          s.y = (dy + 1) * TILE - P.H;
+          s.grounded = false; s.riding = -1;
+          s.portalLock = dest;
+          teleported = true;
+          ev |= EV_PORTAL;
+          break;
+        }
       }
     }
   }
@@ -272,7 +532,7 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
     s.dead = P.DEAD_TICKS;
     s.vy = -3.2;
     s.vx = -s.face * 1.4;
-    s.grounded = false; s.riding = -1;
+    s.grounded = false; s.riding = -1; s.dashT = 0;
     ev |= EV_DIE;
   } else if (die && s.finished) {
     // finished players are safe; just stop falling forever
@@ -281,29 +541,51 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
   return ev;
 }
 
-function moveX(level: Level, s: PlayerState, dx: number): void {
+/** Horizontal move with tile collision. `main` = the player's own velocity (dash can break/hit). */
+function moveX(level: Level, s: PlayerState, dx: number, main: boolean): number {
   s.x += dx;
+  let ev = 0;
   if (dx > 0) {
     const right = s.x + P.W;
     const tx = Math.floor((right - EPS) / TILE);
-    if (hitsSolidCol(level, tx, s.y)) { s.x = tx * TILE - P.W; s.vx = 0; }
+    const r = colHit(level, s, tx, main);
+    ev = r & ~1;
+    if (r & 1) { s.x = tx * TILE - P.W; s.vx = 0; if (main) s.dashT = 0; }
   } else if (dx < 0) {
     const tx = Math.floor(s.x / TILE);
-    if (hitsSolidCol(level, tx, s.y)) { s.x = (tx + 1) * TILE; s.vx = 0; }
+    const r = colHit(level, s, tx, main);
+    ev = r & ~1;
+    if (r & 1) { s.x = (tx + 1) * TILE; s.vx = 0; if (main) s.dashT = 0; }
   }
+  return ev;
 }
 
-function hitsSolidCol(level: Level, tx: number, y: number): boolean {
-  const y0 = Math.floor(y / TILE), y1 = Math.floor((y + P.H - EPS) / TILE);
-  for (let ty = y0; ty <= y1; ty++) if (level.solid(tx, ty)) return true;
-  return false;
+/** bit 0 = blocked; other bits = events (dash breaking cracked blocks / hitting switches). */
+function colHit(level: Level, s: PlayerState, tx: number, main: boolean): number {
+  const y0 = Math.floor(s.y / TILE), y1 = Math.floor((s.y + P.H - EPS) / TILE);
+  const dashing = main && s.dashT > 0 && level.gimmicks;
+  let r = 0;
+  for (let ty = y0; ty <= y1; ty++) {
+    if (!solidP(level, tx, ty)) continue;
+    if (dashing) {
+      const t = level.get(tx, ty);
+      if (t === T.CRACKED) {
+        addGone(s, ty * level.w + tx, -1);
+        r |= EV_BREAK;
+        continue;
+      }
+      if (t === T.SWITCH) r |= toggleSwitch(s);
+    }
+    r |= 1;
+  }
+  return r;
 }
 
 export { hitsSolid };
 
 /** Pack a state into a compact array for network snapshots. */
 export function packFlags(s: PlayerState): number {
-  return (s.grounded ? 1 : 0) | (s.face < 0 ? 2 : 0) | (s.dead > 0 ? 4 : 0) | (s.finished ? 8 : 0) | (s.held ? 16 : 0);
+  return (s.grounded ? 1 : 0) | (s.face < 0 ? 2 : 0) | (s.dead > 0 ? 4 : 0) | (s.finished ? 8 : 0) | (s.held ? 16 : 0) | (s.dashT > 0 ? 32 : 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -329,7 +611,7 @@ export function decodeInputs(s: string, maxLen: number): number[] | null {
     if (part.length < 2) return null;
     const v = parseInt(part[0], 36);
     const n = parseInt(part.slice(1), 36);
-    if (!(v >= 0 && v <= 7) || !(n > 0)) return null;
+    if (!(v >= 0 && v <= INPUT_MASK) || !(n > 0)) return null;
     if (out.length + n > maxLen) return null;
     for (let k = 0; k < n; k++) out.push(v);
   }
@@ -337,10 +619,10 @@ export function decodeInputs(s: string, maxLen: number): number[] | null {
 }
 
 /** Re-simulate a solo run. Returns the finish tick (1-based count of steps) or -1. */
-export function verifyRun(level: Level, inputs: number[], airJumps: number): number {
+export function verifyRun(level: Level, inputs: number[], airJumps: number, dashes = 0): number {
   const s = spawnState(level);
   for (let t = 0; t < inputs.length; t++) {
-    const ev = step(level, s, inputs[t], t, airJumps);
+    const ev = step(level, s, inputs[t], t, airJumps, dashes);
     if (ev & EV_FINISH) return t + 1;
   }
   return -1;

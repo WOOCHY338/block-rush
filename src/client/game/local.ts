@@ -2,7 +2,7 @@
 // input recording, so the server can verify a clear by replaying the exact same inputs.
 import { Level } from '../../shared/map.ts';
 import {
-  spawnState, step, encodeInputs, TICK_MS, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT, EV_DIE, type PlayerState,
+  spawnState, step, encodeInputs, TICK_MS, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT, EV_DIE, EV_PORTAL, type PlayerState,
 } from '../../shared/physics.ts';
 import type { Look } from '../../shared/cosmetics.ts';
 import { GameView, type Actor } from './view.ts';
@@ -19,6 +19,8 @@ export interface RunStats {
 
 export interface LocalRunOpts {
   airJumps: number;
+  /** RUSH dash charges refilled on the ground (map setting, 0 or 1). */
+  dashes: number;
   look: Look;
   name: string;
   countdown: boolean;
@@ -67,6 +69,8 @@ export class LocalRun {
     this.view.actors.clear();
     this.actor = this.view.addActor('self', this.opts.look, this.opts.name, true);
     this.view.follow = 'self';
+    this.view.world = this.state;
+    this.view.dashCap = this.opts.dashes ?? 0;
     this.view.activeCheckpoint = -1;
     this.tick = 0;
     this.acc = 0;
@@ -84,6 +88,8 @@ export class LocalRun {
     a.x = this.prev.x + (s.x - this.prev.x) * alpha;
     a.y = this.prev.y + (s.y - this.prev.y) * alpha;
     a.vx = s.vx; a.vy = s.vy; a.grounded = s.grounded; a.face = s.face; a.dead = s.dead > 0; a.finished = s.finished;
+    a.dashing = s.dashT > 0;
+    this.view.world = s;
   }
 
   frame(dt: number) {
@@ -102,7 +108,7 @@ export class LocalRun {
       this.prev = { x: this.state.x, y: this.state.y };
       const bits = this.finished ? 0 : this.input.bits();
       if (!this.finished) this.rec.push(bits);
-      const ev = step(this.level, this.state, bits, this.tick, this.opts.airJumps);
+      const ev = step(this.level, this.state, bits, this.tick, this.opts.airJumps, this.opts.dashes ?? 0);
       this.tick++;
       this.view.tick = this.tick;
       if (!this.finished) this.stats.ticks = this.tick;
@@ -111,7 +117,8 @@ export class LocalRun {
       if (ev & EV_CHECKPOINT) { this.stats.checkpoints++; this.view.activeCheckpoint = this.state.cpTile; }
       if (ev & EV_DIE) this.stats.deaths++;
       this.actor.vy = this.state.vy;
-      this.view.events(this.actor, ev);
+      this.view.events(this.actor, ev, this.state);
+      if (ev & EV_PORTAL) this.prev = { x: this.state.x, y: this.state.y };
       if ((ev & EV_FINISH) && !this.finished) {
         this.finished = true;
         audio.play('win');

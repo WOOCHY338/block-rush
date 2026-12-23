@@ -1,4 +1,4 @@
-// Wire types shared by the server and the client.
+// Wire types for rooms (P2P: the room host's browser is authoritative) and maps.
 import type { Look } from './cosmetics.ts';
 import type { MapData, MapSettings } from './map.ts';
 import type { RaceReward } from './profile.ts';
@@ -53,6 +53,10 @@ export interface RoomSummary {
   mapTheme: string;
   mapMode: MapMode;
   hostName: string;
+  /** signaling peer id of the current host (P2P) */
+  hostPeer?: string;
+  /** publish time, used to de-duplicate presence entries during host migration */
+  at?: number;
 }
 
 export interface RoomMember {
@@ -121,6 +125,8 @@ export interface RaceResultRow {
   finished: boolean;
   ms: number | null;
   reward?: RaceReward;
+  /** gameplay counters measured by the host (missions) */
+  counters?: { jumps: number; pads: number; checkpoints: number };
 }
 
 export interface RaceResult {
@@ -149,4 +155,41 @@ export interface ResumePayload {
   self: { state: PlayerState; lastSeq: number } | null;
   finishes: FinishEvent[];
   endTick: number | null;
+}
+
+// ---------------------------------------------------------------- P2P room protocol
+
+/** First message a member sends to the host over the data channel (call `hello`). */
+export interface Hello {
+  userId: string;
+  nickname: string;
+  look: Look;
+  level: number;
+  password?: string;
+}
+
+/** Packets on the data channels (JSON). c = call id (expects a reply r), e = event name, a = args. */
+export type Packet =
+  | { c: number; e: string; a: unknown[] }
+  | { e: string; a: unknown[] }
+  | { r: number; v: unknown };
+
+/** Everything a member needs to take over hosting a waiting room. */
+export interface MigrateState {
+  roomId: string;
+  name: string;
+  password: string | null;
+  maxPlayers: number;
+  mapMode: MapMode;
+  map: MapSummary;
+  chat: ChatMsg[];
+  chatSeq: number;
+  banned: [string, number][];
+  lastResult: RaceResult | null;
+  members: { id: string; nickname: string; look: Look; level: number; joinedAt: number }[];
+}
+
+export interface MigratePayload {
+  newHostId: string;
+  state: MigrateState;
 }

@@ -48,7 +48,7 @@ export function MapBrowser() {
   const [query, setQuery] = useState('');
   const [diff, setDiff] = useState(0);
   const [items, setItems] = useState<MapSummary[] | null>(null);
-  const [total, setTotal] = useState(0);
+  const [more, setMore] = useState(false);
   const [creators, setCreators] = useState<Creator[]>([]);
   const [page, setPage] = useState(0);
   const PAGE = 24;
@@ -63,14 +63,14 @@ export function MapBrowser() {
       try {
         if (tab === 'mine') {
           const r = await backend.myMaps();
-          if (alive) { setItems(r); setTotal(r.length); }
+          if (alive) { setItems(r); setMore(false); }
         } else if (tab === 'creators') {
           const r = await backend.creators();
           if (alive) { setCreators(r); setItems([]); }
         } else {
           const qq: MapQuery = { sort: tab, q: query || undefined, difficulty: diff || undefined, limit: PAGE, offset: page * PAGE };
           const r = await backend.listMaps(qq);
-          if (alive) { setItems(r.items); setTotal(r.total); }
+          if (alive) { setItems(r.items); setMore(r.more); }
         }
       } catch (e) {
         if (alive) { setItems([]); toast(errText(e), 'bad'); }
@@ -131,15 +131,15 @@ export function MapBrowser() {
             </div>
           ) : (
             <>
-              {tab === 'mine' && <div className="small muted">임시저장 맵은 나만 볼 수 있어요. 테스트 플레이로 완주한 뒤 게시하면 다른 유저에게 공개돼요.</div>}
+              {tab === 'mine' && <div className="small muted">임시저장 맵은 이 브라우저에만 저장되고 나만 볼 수 있어요. 테스트 플레이로 완주한 뒤 출시하면 서버에 올라가 다른 유저에게 공개돼요.</div>}
               <div className="map-grid">
                 {items.map((m) => <MapCard key={m.id} m={m} onClick={() => go(tab === 'mine' ? { name: 'editor', id: m.id } : { name: 'map', id: m.id })} />)}
               </div>
-              {tab !== 'mine' && total > PAGE && (
+              {tab !== 'mine' && (page > 0 || more) && (
                 <div className="row" style={{ justifyContent: 'center' }}>
                   <Btn size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>이전</Btn>
-                  <span className="muted">{page + 1} / {Math.ceil(total / PAGE)}</span>
-                  <Btn size="sm" disabled={(page + 1) * PAGE >= total} onClick={() => setPage(page + 1)}>다음</Btn>
+                  <span className="muted">{page + 1} 페이지</span>
+                  <Btn size="sm" disabled={!more} onClick={() => setPage(page + 1)}>다음</Btn>
                 </div>
               )}
             </>

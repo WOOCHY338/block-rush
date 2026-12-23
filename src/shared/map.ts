@@ -26,6 +26,7 @@ export interface MapSettings {
   theme: ThemeId;
   bgm: BgmId;
   airJumps: number; // 0 or 1
+  dashes: number; // 0 or 1: RUSH dash charges refilled on the ground
 }
 
 export const MAP_LIMITS = { minW: 20, maxW: 600, minH: 12, maxH: 80, maxMovers: 120 };
@@ -71,7 +72,7 @@ export function emptyMap(w = 120, h = 24): MapData {
 }
 
 export function defaultSettings(): MapSettings {
-  return { name: '새 맵', description: '', difficulty: 2, theme: 'meadow', bgm: 'rush', airJumps: 0 };
+  return { name: '새 맵', description: '', difficulty: 2, theme: 'meadow', bgm: 'rush', airJumps: 0, dashes: 0 };
 }
 
 export function sanitizeSettings(s: Partial<MapSettings> | undefined): MapSettings {
@@ -86,6 +87,7 @@ export function sanitizeSettings(s: Partial<MapSettings> | undefined): MapSettin
     theme: (THEMES as readonly string[]).includes(s.theme as string) ? (s.theme as ThemeId) : d.theme,
     bgm: (BGMS as readonly string[]).includes(s.bgm as string) ? (s.bgm as BgmId) : d.bgm,
     airJumps: clampInt(s.airJumps, 0, 1, 0),
+    dashes: clampInt(s.dashes, 0, 1, 0),
   };
 }
 
@@ -146,6 +148,19 @@ export function validateMapData(data: unknown, forPublish: boolean): ValidationR
   };
 }
 
+/** Non-blocking design warnings (shown in the editor). */
+export function mapWarnings(tiles: Uint8Array): string[] {
+  const out: string[] = [];
+  let a = 0, b = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] === T.PORTAL_A) a++;
+    else if (tiles[i] === T.PORTAL_B) b++;
+  }
+  if (a % 2) out.push('짝이 없는 주황 포털이 하나 있어요. (마지막 하나는 작동하지 않아요)');
+  if (b % 2) out.push('짝이 없는 보라 포털이 하나 있어요. (마지막 하나는 작동하지 않아요)');
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Runtime level
 
@@ -160,6 +175,10 @@ export class Level {
   readonly pxH: number;
   readonly checkpoints: { tx: number; ty: number }[] = [];
   readonly finishX: number; // px x of the left-most finish tile (for progress)
+  /** Portal pairing: tile index -> destination tile index (same colour, row-major 1st<->2nd, 3rd<->4th). */
+  readonly portals = new Map<number, number>();
+  /** True if the map uses any BLOCK RUSH gimmick tile (ids 30+). */
+  readonly gimmicks: boolean = false;
 
   constructor(data: MapData) {
     this.w = data.w;
@@ -170,9 +189,13 @@ export class Level {
     this.pxH = this.h * TILE;
     let sx = 2, sy = this.h - 4;
     let fx = Infinity;
+    const pa: number[] = [], pb: number[] = [];
     for (let y = 0; y < this.h; y++) {
       for (let x = 0; x < this.w; x++) {
         const t = this.tiles[y * this.w + x];
+        if (t >= 30 && t < 50) this.gimmicks = true;
+        if (t === T.PORTAL_A) pa.push(y * this.w + x);
+        else if (t === T.PORTAL_B) pb.push(y * this.w + x);
         if (t === T.START) { sx = x; sy = y; }
         else if (t === T.CHECKPOINT) this.checkpoints.push({ tx: x, ty: y });
         else if (t === T.FINISH && x < fx) fx = x;
@@ -181,6 +204,12 @@ export class Level {
     this.startX = sx * TILE + TILE / 2;
     this.startY = (sy + 1) * TILE;
     this.finishX = fx === Infinity ? this.pxW : fx * TILE;
+    for (const list of [pa, pb]) {
+      for (let i = 0; i + 1 < list.length; i += 2) {
+        this.portals.set(list[i], list[i + 1]);
+        this.portals.set(list[i + 1], list[i]);
+      }
+    }
   }
 
   get(tx: number, ty: number): number {

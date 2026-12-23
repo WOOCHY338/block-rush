@@ -8,7 +8,7 @@ export type UiIcon =
   | 'trophy' | 'lock' | 'search' | 'users' | 'crown' | 'flag' | 'clock' | 'star' | 'chat' | 'back' | 'plus' | 'trash'
   | 'save' | 'upload' | 'eye' | 'eye_off' | 'undo' | 'redo' | 'zoom_in' | 'zoom_out' | 'hand' | 'brush' | 'eraser'
   | 'rect' | 'select' | 'test' | 'close' | 'check' | 'refresh' | 'door' | 'mission' | 'gift' | 'music' | 'sound'
-  | 'bolt' | 'grid' | 'info' | 'kick' | 'ready' | 'globe' | 'mobile' | 'fill';
+  | 'bolt' | 'grid' | 'info' | 'kick' | 'ready' | 'globe' | 'mobile' | 'fill' | 'dash';
 
 const DEFAULT_TINT = '#F2F5FA';
 const S = 16;
@@ -617,6 +617,24 @@ const MAPS: Partial<Record<UiIcon, string[]>> = {
     '................',
     '................',
   ],
+  dash: [
+    '................',
+    '................',
+    '..........#.....',
+    '..........##....',
+    '.++++.....###...',
+    '..........*###..',
+    '...+++++..*####.',
+    '..........*#####',
+    '.++++++...*####+',
+    '..........*###+.',
+    '..+++++...###+..',
+    '..........##+...',
+    '..........#+....',
+    '................',
+    '................',
+    '................',
+  ],
   bolt: [
     '................',
     '.........####...',
@@ -927,5 +945,5 @@ export const ALL_ICONS: UiIcon[] = [
   'play', 'maps', 'editor', 'shop', 'settings', 'profile', 'room', 'calendar', 'coin', 'heart', 'heart_empty', 'trophy', 'lock',
   'search', 'users', 'crown', 'flag', 'clock', 'star', 'chat', 'back', 'plus', 'trash', 'save', 'upload', 'eye', 'eye_off', 'undo',
   'redo', 'zoom_in', 'zoom_out', 'hand', 'brush', 'eraser', 'rect', 'select', 'test', 'close', 'check', 'refresh', 'door',
-  'mission', 'gift', 'music', 'sound', 'bolt', 'grid', 'info', 'kick', 'ready', 'globe', 'mobile', 'fill',
+  'mission', 'gift', 'music', 'sound', 'bolt', 'grid', 'info', 'kick', 'ready', 'globe', 'mobile', 'fill', 'dash',
 ];

@@ -1,0 +1,213 @@
+// WebRTC data-channel links between a room host and its members.
+// Two channels per link: 'ctl' (reliable, ordered: calls, events, inputs) and
+// 'snap' (unordered, maxRetransmits 0: race snapshots — a late snapshot is worthless).
+// ICE is gathered fully before the SDP is sent (no trickle): 2 signaling messages per connection.
+import type { Packet } from '../../shared/protocol.ts';
+import type { RoomSignal, SignalMsg } from './signaling.ts';
+
+export const TURN_KEY = 'br.turn';
+
+export function iceServers(): RTCIceServer[] {
+  const list: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ];
+  try {
+    const raw = localStorage.getItem(TURN_KEY);
+    if (raw) {
+      const extra = JSON.parse(raw) as RTCIceServer[];
+      if (Array.isArray(extra)) for (const s of extra) if (s && (typeof s.urls === 'string' || Array.isArray(s.urls))) list.push(s);
+    }
+  } catch { /* bad JSON: ignore */ }
+  return list;
+}
+
+export function hasTurn(): boolean {
+  return iceServers().some((s) => [s.urls].flat().some((u) => /^turns?:/.test(String(u))));
+}
+
+export class P2PError extends Error {
+  readonly code: 'signal-timeout' | 'ice-failed' | 'timeout' | 'closed';
+  constructor(code: P2PError['code'], msg: string) { super(msg); this.code = code; }
+}
+
+const CHUNK = 15_000;
+
+/** One established peer connection. */
+export class PeerLink {
+  readonly pc: RTCPeerConnection;
+  private ctl: RTCDataChannel | null = null;
+  private snap: RTCDataChannel | null = null;
+  private parts = new Map<string, string[]>();
+  private chunkSeq = 0;
+  closed = false;
+  onPacket: (p: Packet, fast: boolean) => void = () => undefined;
+  onClose: (why: string) => void = () => undefined;
+  private dcTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(pc: RTCPeerConnection) {
+    this.pc = pc;
+    pc.onconnectionstatechange = () => {
+      const s = pc.connectionState;
+      if (s === 'failed' || s === 'closed') this.close('ice-' + s);
+      else if (s === 'disconnected') {
+        // may recover by itself; give it a few seconds
+        if (!this.dcTimer) this.dcTimer = setTimeout(() => { this.dcTimer = null; if (pc.connectionState !== 'connected') this.close('ice-disconnected'); }, 5000);
+      } else if (s === 'connected' && this.dcTimer) { clearTimeout(this.dcTimer); this.dcTimer = null; }
+    };
+  }
+
+  attach(dc: RTCDataChannel) {
+    if (dc.label === 'snap') this.snap = dc;
+    else this.ctl = dc;
+    dc.onmessage = (e) => this.receive(String(e.data), dc.label === 'snap');
+    dc.onclose = () => { if (dc.label === 'ctl') this.close('channel-closed'); };
+  }
+
+  ready(): boolean { return this.ctl?.readyState === 'open'; }
+
+  waitOpen(ms: number): Promise<void> {
+    return new Promise((res, rej) => {
+      const t0 = Date.now();
+      const check = () => {
+        if (this.closed) return rej(new P2PError('closed', 'closed'));
+        if (this.ctl?.readyState === 'open' && (!this.snap || this.snap.readyState !== 'connecting')) return res();
+        if (Date.now() - t0 > ms) {
+          const ice = this.pc.iceConnectionState;
+          return rej(new P2PError(ice === 'failed' || ice === 'checking' || ice === 'disconnected' ? 'ice-failed' : 'timeout', 'ice ' + ice));
+        }
+        setTimeout(check, 50);
+      };
+      check();
+    });
+  }
+
+  private receive(raw: string, fast: boolean) {
+    if (raw.charCodeAt(0) === 126 /* ~ */) {
+      // chunk: ~id|i|n|data
+      const a = raw.indexOf('|'), b = raw.indexOf('|', a + 1), c = raw.indexOf('|', b + 1);
+      const id = raw.slice(1, a), i = Number(raw.slice(a + 1, b)), n = Number(raw.slice(b + 1, c));
+      const arr = this.parts.get(id) ?? [];
+      arr[i] = raw.slice(c + 1);
+      this.parts.set(id, arr);
+      if (arr.filter((x) => x !== undefined).length === n) { this.parts.delete(id); raw = arr.join(''); } else return;
+    }
+    let p: Packet;
+    try { p = JSON.parse(raw) as Packet; } catch { return; }
+    this.onPacket(p, fast);
+  }
+
+  send(p: Packet, fast = false) {
+    if (this.closed) return;
+    if (fast) {
+      const s = this.snap;
+      if (s && s.readyState === 'open') {
+        if (s.bufferedAmount < 64_000) s.send(JSON.stringify(p));
+        return;
+      }
+    }
+    const c = this.ctl;
+    if (!c || c.readyState !== 'open') return;
+    const raw = JSON.stringify(p);
+    if (raw.length <= CHUNK) { c.send(raw); return; }
+    const id = (++this.chunkSeq).toString(36);
+    const n = Math.ceil(raw.length / CHUNK);
+    for (let i = 0; i < n; i++) c.send(`~${id}|${i}|${n}|${raw.slice(i * CHUNK, (i + 1) * CHUNK)}`);
+  }
+
+  /** close after queued data has been flushed (or 1 s at most) */
+  closeSoon(why = 'bye') {
+    const t0 = Date.now();
+    const go = () => {
+      if (this.closed) return;
+      if ((this.ctl?.bufferedAmount ?? 0) > 0 && Date.now() - t0 < 1000) { setTimeout(go, 50); return; }
+      this.close(why);
+    };
+    setTimeout(go, 100);
+  }
+
+  close(why = 'bye') {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.dcTimer) clearTimeout(this.dcTimer);
+    try { this.ctl?.close(); } catch { /* */ }
+    try { this.snap?.close(); } catch { /* */ }
+    try { this.pc.close(); } catch { /* */ }
+    this.onClose(why);
+  }
+}
+
+function gathered(pc: RTCPeerConnection, ms: number): Promise<void> {
+  return new Promise((res) => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, ms); // send what we have (host/srflx candidates usually arrive fast)
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); }
+    });
+  });
+}
+
+/** Member side: open a link to whoever hosts the room. */
+export async function dialHost(sig: RoomSignal, onSignal: (fn: (m: SignalMsg) => void) => void, opts: { answerTimeoutMs?: number; openTimeoutMs?: number } = {}): Promise<PeerLink> {
+  const pc = new RTCPeerConnection({ iceServers: iceServers() });
+  const link = new PeerLink(pc);
+  link.attach(pc.createDataChannel('ctl', { ordered: true }));
+  link.attach(pc.createDataChannel('snap', { ordered: false, maxRetransmits: 0 }));
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc, 2500);
+    const answer = new Promise<RTCSessionDescriptionInit>((res, rej) => {
+      const t = setTimeout(() => rej(new P2PError('signal-timeout', 'no answer')), opts.answerTimeoutMs ?? 7000);
+      onSignal((m) => {
+        if (m.kind === 'answer') { clearTimeout(t); res(m.data as RTCSessionDescriptionInit); }
+        if (m.kind === 'bye') { clearTimeout(t); rej(new P2PError('closed', String((m.data as { reason?: string })?.reason ?? 'refused'))); }
+      });
+    });
+    sig.send('host', 'offer', { type: 'offer', sdp: pc.localDescription!.sdp });
+    await pc.setRemoteDescription(await answer);
+    await link.waitOpen(opts.openTimeoutMs ?? 12_000);
+    return link;
+  } catch (e) {
+    link.onClose = () => undefined;
+    link.close('dial-failed');
+    throw e;
+  }
+}
+
+/** Host side: answer offers arriving on the room signaling channel. */
+export async function acceptOffer(sig: RoomSignal, m: SignalMsg): Promise<PeerLink> {
+  const pc = new RTCPeerConnection({ iceServers: iceServers() });
+  const link = new PeerLink(pc);
+  pc.ondatachannel = (e) => link.attach(e.channel);
+  try {
+    await pc.setRemoteDescription(m.data as RTCSessionDescriptionInit);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc, 2500);
+    sig.send(m.from, 'answer', { type: 'answer', sdp: pc.localDescription!.sdp });
+    await link.waitOpen(15_000);
+    return link;
+  } catch (e) {
+    link.onClose = () => undefined;
+    link.close('accept-failed');
+    throw e;
+  }
+}
+
+/**
+ * Steady timer for the host simulation. Timers in a hidden tab are throttled to 1 Hz (or worse);
+ * a dedicated worker's timer is not, so the race keeps running if the host switches tabs.
+ */
+export function startTicker(fn: () => void, ms: number): () => void {
+  try {
+    const src = `let t=null;onmessage=(e)=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data)}`;
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    URL.revokeObjectURL(url);
+    w.onmessage = () => fn();
+    w.postMessage(ms);
+    return () => { w.postMessage(0); w.terminate(); };
+  } catch {
+    const t = setInterval(fn, ms);
+    return () => clearInterval(t);
+  }
+}

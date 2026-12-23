@@ -1,9 +1,11 @@
 // Keyboard + touch input, sampled once per simulation tick.
-import { IN_LEFT, IN_RIGHT, IN_JUMP } from '../../shared/physics.ts';
+import { IN_LEFT, IN_RIGHT, IN_JUMP, IN_DASH } from '../../shared/physics.ts';
 
 const LEFT = new Set(['ArrowLeft', 'KeyA']);
 const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const JUMP = new Set(['Space', 'KeyW', 'ArrowUp', 'KeyK', 'KeyZ']);
+const JUMP = new Set(['Space', 'KeyW', 'ArrowUp', 'KeyZ']);
+/** RUSH dash. */
+const DASH = new Set(['ShiftLeft', 'ShiftRight', 'KeyX', 'KeyK']);
 
 export class Input {
   private keys = new Set<string>();
@@ -12,7 +14,7 @@ export class Input {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     const code = e.code;
-    if (LEFT.has(code) || RIGHT.has(code) || JUMP.has(code)) {
+    if (LEFT.has(code) || RIGHT.has(code) || JUMP.has(code) || DASH.has(code)) {
       e.preventDefault();
       if (e.type === 'keydown') this.keys.add(code);
       else this.keys.delete(code);
@@ -39,6 +41,7 @@ export class Input {
       if (LEFT.has(k)) b |= IN_LEFT;
       else if (RIGHT.has(k)) b |= IN_RIGHT;
       else if (JUMP.has(k)) b |= IN_JUMP;
+      else if (DASH.has(k)) b |= IN_DASH;
     }
     // opposite directions cancel
     if ((b & IN_LEFT) && (b & IN_RIGHT)) b &= ~(IN_LEFT | IN_RIGHT);

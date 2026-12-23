@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TopBar, Btn, Icon, Diff, Avatar, MapThumb, Modal } from '../common.tsx';
-import { useApp, go, toast, leaveRoom } from '../../state/app.ts';
+import { useApp, go, toast, leaveRoom, selfId } from '../../state/app.ts';
 import { net } from '../../net/socket.ts';
 import { MapPicker } from './Lobby.tsx';
 import { ResultsTable } from './Race.tsx';
@@ -52,7 +52,7 @@ export function RoomScreen() {
 
   useEffect(() => { audio.music('menu'); }, []);
   useEffect(() => {
-    if (sessionStorage.getItem('br.pickMap') && room && me && room.hostId === me.profile.id) setPicking(true);
+    if (sessionStorage.getItem('br.pickMap') && room && me && room.hostId === selfId()) setPicking(true);
     sessionStorage.removeItem('br.pickMap');
   }, []);
   useEffect(() => {
@@ -68,11 +68,11 @@ export function RoomScreen() {
   }, [room?.members.length]);
 
   useEffect(() => {
-    if (!room && conn === 'online') go({ name: 'lobby' }, { replace: true });
+    if (!room && !net.roomId && conn !== 'connecting') go({ name: 'lobby' }, { replace: true });
   }, [room, conn]);
   if (!room || !me) return <div className="screen"><TopBar title="대기실" /><div className="empty">방 정보를 불러오는 중...</div></div>;
 
-  const myId = me.profile.id;
+  const myId = selfId();
   const isHost = room.hostId === myId;
   const mine = room.members.find((m) => m.id === myId);
   const others = room.members.filter((m) => !m.host && m.connected);
@@ -152,9 +152,14 @@ export function RoomScreen() {
           </div>
           <div className="row" style={{ marginTop: 'auto' }}>
             <Btn icon="back" onClick={() => { leaveRoom(); go({ name: 'lobby' }, { replace: true }); }}>나가기</Btn>
-            <div className="grow small muted">{room.members.length}/{room.maxPlayers}명 · {isHost ? (allReady ? '모두 준비됐어요. 시작하세요!' : '모든 플레이어가 준비하면 시작할 수 있어요.') : '준비 버튼을 누르고 방장을 기다려요.'}</div>
+            <div className="grow small muted">
+              {conn === 'reconnecting' || conn === 'connecting'
+                ? <span className="gold">방장 컴퓨터에 다시 연결하는 중...</span>
+                : <>{room.members.length}/{room.maxPlayers}명 · {isHost ? (allReady ? '모두 준비됐어요. 시작하세요!' : '모든 플레이어가 준비하면 시작할 수 있어요.') : '준비 버튼을 누르고 방장을 기다려요.'}</>}
+              {isHost && <div className="small dim">내 컴퓨터가 이 방을 진행 중이에요(P2P). 게임 중에는 창을 닫지 마세요.</div>}
+            </div>
             {isHost
-              ? <Btn variant="primary" size="lg" icon="flag" disabled={!allReady || conn !== 'online'} onClick={() => call('room:start')} sfx="go">게임 시작</Btn>
+              ? <Btn variant="primary" size="lg" icon="flag" disabled={!allReady || !net.isHost} onClick={() => call('room:start')} sfx="go">게임 시작</Btn>
               : <Btn variant={mine?.ready ? 'good' : 'gold'} size="lg" icon="ready" onClick={() => call('room:ready', !mine?.ready)} sfx="ready">{mine?.ready ? '준비 완료!' : '준비'}</Btn>}
           </div>
         </div>

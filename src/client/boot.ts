@@ -1,25 +1,22 @@
-// Startup: pick the backend (game server if reachable, else offline), restore the account, connect realtime.
-import { HttpBackend, LocalBackend, configuredServer, probeServer, type Backend } from './net/backend.ts';
+// Startup: pick the backend (Supabase if configured + reachable, else offline), restore the account,
+// then start the realtime layer (P2P rooms signal over Supabase Realtime with the same client).
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { openBackend } from './net/backend.ts';
+import { getSupabase } from './net/supabase.ts';
 import { net } from './net/socket.ts';
 import { setState, getState, go, bindSocketEvents, wireRealtime, setMe, toast, errText } from './state/app.ts';
 import { audio } from './game/audio/audio.ts';
 
-export async function boot(serverOverride?: string) {
+export async function boot() {
   wireRealtime();
   setState({ screen: { name: 'boot' } });
-  const base = serverOverride ?? configuredServer();
-  let backend: Backend;
-  let note: string | null = null;
-  if (await probeServer(base)) {
-    backend = new HttpBackend(base);
-  } else {
-    backend = new LocalBackend();
-    note = base
-      ? `게임 서버(${base})에 연결할 수 없어 오프라인 모드로 실행 중이에요.`
-      : '게임 서버가 없어 오프라인 모드로 실행 중이에요. 혼자 달리기, 맵 제작, 꾸미기는 그대로 즐길 수 있어요.';
-  }
+  const prev = getState().backend;
+  if (prev) await prev.flush().catch(() => undefined);
+  const { backend, note } = await openBackend();
   net.disconnect();
-  setState({ backend, serverNote: note, room: null, chat: [], race: null, result: null, me: null });
+  const authNote = backend.mode === 'online' ? note : null; // online + note = OAuth redirect error
+  setState({ backend, serverNote: authNote ? null : note, room: null, chat: [], race: null, result: null, me: null });
+  if (authNote) toast(authNote, 'bad');
   if (!backend.hasAccount()) {
     go({ name: 'welcome' });
     return;
@@ -27,7 +24,6 @@ export async function boot(serverOverride?: string) {
   try {
     setMe(await backend.me());
   } catch (e) {
-    if (!backend.hasAccount()) { go({ name: 'welcome' }); return; }
     toast(errText(e), 'bad');
     go({ name: 'welcome' });
     return;
@@ -37,9 +33,15 @@ export async function boot(serverOverride?: string) {
   audio.music('menu');
 }
 
+/**
+ * Online only: hand the shared Supabase client + my user id to the realtime layer.
+ * Contract with net/socket.ts: `net.connect(supabase, userId)`.
+ */
 export function connectRealtime() {
   const backend = getState().backend;
-  if (backend?.mode !== 'online' || !backend.token()) return;
-  net.connect(backend.base, backend.token()!);
+  const sb = getSupabase();
+  const uid = backend?.userId();
+  if (backend?.mode !== 'online' || !sb || !uid) return;
+  (net.connect as unknown as (sb: SupabaseClient, userId: string) => void).call(net, sb, uid);
   bindSocketEvents();
 }

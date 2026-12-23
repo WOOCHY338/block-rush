@@ -1,6 +1,8 @@
 // Profile: character customization (own), level / stats, room preview, published maps.
 import { useEffect, useState } from 'react';
-import { Btn, Icon, TopBar, fmtDate } from '../common.tsx';
+import { Btn, Icon, TopBar, Modal, fmtDate } from '../common.tsx';
+import { boot } from '../../boot.ts';
+import type { Backend } from '../../net/backend.ts';
 import { LookPreview } from '../game/LookPreview.tsx';
 import { MapCard } from './MapBrowser.tsx';
 import { useApp, go, toast, errText, setMe } from '../../state/app.ts';
@@ -95,6 +97,7 @@ export function Profile({ userId }: { userId?: string }) {
                 <span><Icon name="bolt" scale={1} /> 점프 {s.jumps.toLocaleString()}</span>
               </div>
             )}
+            {own && <AccountPanel backend={backend} />}
           </div>
 
           <div className="col" style={{ gap: 16, minWidth: 0 }}>
@@ -161,6 +164,45 @@ function Stat({ label, value, gold }: { label: string; value: number; gold?: boo
     <div className="px sunk col" style={{ padding: '8px 10px', gap: 2 }}>
       <span className="small muted">{label}</span>
       <b style={{ fontSize: 18, color: gold ? 'var(--accent2)' : undefined }}>{value.toLocaleString()}</b>
+    </div>
+  );
+}
+
+/** Login type, guest → Google linking and sign-out (own profile only). */
+function AccountPanel({ backend }: { backend: Backend }) {
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const a = backend.authInfo();
+  if (a.kind === 'offline') {
+    return <div className="small dim">오프라인 모드: 진행 상황은 이 브라우저에만 저장돼요. 구글 계정 연결은 온라인 서버(Supabase)가 설정되어 있을 때 쓸 수 있어요.</div>;
+  }
+  const link = async () => {
+    setBusy(true);
+    try { await backend.linkGoogle(); } catch (e) { toast(errText(e), 'bad'); setBusy(false); }
+  };
+  const logout = async () => {
+    setBusy(true);
+    try { await backend.signOut(); setConfirm(false); toast('로그아웃했어요.'); void boot(); } catch (e) { toast(errText(e), 'bad'); setBusy(false); }
+  };
+  return (
+    <div className="px sunk col" style={{ padding: 10, gap: 8 }}>
+      <div className="row small" style={{ gap: 8 }}>
+        <span className="muted">로그인</span>
+        <span className="grow ell">{a.kind === 'google' ? <>Google · <span className="cyan">{a.email ?? '연결됨'}</span></> : '게스트 (이 브라우저 전용)'}</span>
+      </div>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {a.kind === 'guest' && <Btn size="sm" variant="primary" icon="globe" disabled={busy} onClick={() => void link()}>Google 계정 연결</Btn>}
+        <Btn size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>로그아웃</Btn>
+      </div>
+      {a.kind === 'guest' && <div className="small dim">구글 계정을 연결하면 지금까지의 진행 상황 그대로 다른 기기에서도 로그인할 수 있어요.</div>}
+      {confirm && (
+        <Modal title="로그아웃" icon="profile" onClose={() => setConfirm(false)} width={380}
+          foot={<><Btn onClick={() => setConfirm(false)}>취소</Btn><Btn variant="danger" disabled={busy} onClick={() => void logout()}>로그아웃</Btn></>}>
+          {a.kind === 'guest'
+            ? <p>게스트 계정은 로그아웃하면 <b>다시 접속할 수 없어요.</b> 코인, 아이템, 출시한 맵을 지키려면 먼저 Google 계정을 연결하세요. 그래도 로그아웃할까요?</p>
+            : <p>로그아웃할까요? 같은 구글 계정으로 다시 로그인하면 이어서 할 수 있어요.</p>}
+        </Modal>
+      )}
     </div>
   );
 }
