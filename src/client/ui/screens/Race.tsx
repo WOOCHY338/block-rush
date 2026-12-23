@@ -145,7 +145,7 @@ export function RaceScreen() {
           </div>
         )}
         {(stale || conn !== 'online') && !finished && <div className="hud-box" style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', color: 'var(--accent2)' }}>방장과의 연결이 불안정해요. 다시 연결하는 중...</div>}
-        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프</div>
+        <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프{(race.start.settings.dashes ?? 0) > 0 && <> <span className="kbd">Shift</span>러시 대시</>}</div>
         {finished && (
           <div className="modal-bg" style={{ background: 'rgba(5,7,13,0.7)' }}>
             <div className="results col" style={{ gap: 12 }}>

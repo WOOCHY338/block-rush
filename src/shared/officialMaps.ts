@@ -66,7 +66,7 @@ export interface OfficialMap {
 const D = T;
 
 function map1(): MapData {
-  // 첫 질주 — tutorial-ish, readable, wide gaps never above 4.
+  // 첫 질주 — tutorial-ish, readable, gaps never above 5.
   const b = new Builder(176, 24);
   const G = 19;
   b.ground(0, 15, G);
@@ -74,11 +74,13 @@ function map1(): MapData {
   b.ground(18, 31, G);
   b.set(25, G - 1, D.SPIKE_UP);
   b.ground(31, 41, G - 2);
+  b.set(36, G - 3, D.SPIKE_UP);
   b.ground(45, 58, G - 2);
   b.row(42, 44, G - 4, D.PLATFORM);
   b.set(47, G - 3, D.CHECKPOINT);
   b.ground(58, 73, G - 4);
   b.set(52, G - 3, D.SPIKE_UP);
+  b.set(64, G - 5, D.SPIKE_UP);
   b.set(71, G - 5, D.JUMP_PAD);
   b.ground(78, 94, G - 6);
   b.set(84, G - 7, D.SPIKE_UP);
@@ -87,12 +89,13 @@ function map1(): MapData {
   b.row(98, 105, G - 5, D.PLATFORM);
   b.row(98, 105, G - 2, D.SPIKE_UP);
   b.set(109, G - 2, D.CHECKPOINT);
-  b.ground(116, 132, G - 1);
+  b.ground(117, 132, G - 1); // gap widened 4 -> 5
   b.rect(121, G - 3, 123, G - 1, D.BLOCK);
   b.rect(126, G - 5, 128, G - 1, D.BLOCK);
   b.ground(132, 176, G);
   b.set(137, G - 1, D.SPIKE_UP);
   b.set(143, G - 1, D.SPIKE_UP);
+  b.set(148, G - 1, D.SPIKE_UP);
   b.finish(156, G);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_GRASS, D.DECO_BUSH, D.DECO_ROCK], 3, 11);
   b.set(8, G - 1, D.DECO_SIGN);
@@ -109,6 +112,7 @@ function map2(): MapData {
   b.rect(14, 3, 22, 14, D.GROUND); // low ceiling chunk
   b.ground(26, 40, G - 1);
   b.set(33, G - 2, D.SPIKE_UP);
+  b.set(34, G - 2, D.SPIKE_UP);
   b.rect(30, 3, 40, 13, D.GROUND);
   b.ground(44, 60, G);
   b.row(46, 50, G - 3, D.PLATFORM);
@@ -121,13 +125,14 @@ function map2(): MapData {
   b.ground(74, 90, G - 5);
   b.set(80, G - 6, D.SPIKE_UP);
   b.set(81, G - 6, D.SPIKE_UP);
+  b.set(86, G - 6, D.SPIKE_UP);
   b.ground(90, 104, G);
   b.set(92, G - 1, D.JUMP_PAD);
   b.rect(96, G - 6, 104, G, D.GROUND);
   b.ground(104, 120, G - 8);
   b.set(110, G - 9, D.CHECKPOINT);
-  b.ground(124, 128, G - 8);
-  b.ground(132, 136, G - 6);
+  b.ground(125, 128, G - 8); // narrower stepping stones
+  b.ground(133, 136, G - 6);
   b.ground(140, 144, G - 4);
   b.rect(124, 3, 146, 6, D.GROUND);
   b.row(124, 146, 6, D.SPIKE_DOWN);
@@ -136,6 +141,7 @@ function map2(): MapData {
   b.rect(156, G - 5, 158, G - 2, D.BLOCK);
   b.set(163, G - 3, D.SPIKE_UP);
   b.set(164, G - 3, D.SPIKE_UP);
+  b.set(168, G - 3, D.SPIKE_UP);
   b.finish(172, G - 2);
   b.decorate([D.DECO_MUSHROOM, D.DECO_CRYSTAL, D.DECO_ROCK, D.DECO_MUSHROOM], 3, 5);
   return b.build();
@@ -148,12 +154,14 @@ function map3(): MapData {
   b.ground(0, 18, G);
   b.set(3, G - 1, D.START);
   b.ground(18, 30, G - 2);
+  b.set(24, G - 3, D.SPIKE_UP);
   b.ground(30, 40, G - 4);
   b.mover(42, G - 4, 3, 'x', 6, 3);
   b.ground(54, 70, G - 4);
   b.row(54, 70, 25, D.GROUND);
   b.set(58, G - 5, D.CHECKPOINT);
   b.set(64, G - 5, D.SPIKE_UP);
+  b.set(65, G - 5, D.SPIKE_UP);
   b.mover(72, G - 6, 3, 'y', -5, 2);
   b.ground(77, 92, G - 10);
   b.set(84, G - 11, D.SPIKE_UP);
@@ -161,7 +169,8 @@ function map3(): MapData {
   b.mover(93, G - 10, 2, 'x', 8, 4);
   b.ground(106, 120, G - 8);
   b.set(110, G - 9, D.CHECKPOINT);
-  b.ground(124, 128, G - 6);
+  b.set(115, G - 9, D.SPIKE_UP);
+  b.ground(125, 128, G - 6); // narrower pad ledge
   b.set(126, G - 7, D.JUMP_PAD);
   b.ground(134, 150, G - 11);
   b.set(143, G - 12, D.SPIKE_UP);
@@ -169,6 +178,7 @@ function map3(): MapData {
   b.ground(164, 200, G - 4);
   b.set(170, G - 5, D.SPIKE_UP);
   b.rect(175, G - 6, 177, G - 4, D.BLOCK);
+  b.set(180, G - 5, D.SPIKE_UP);
   b.finish(184, G - 4);
   // lava pits = spikes along the bottom
   for (let x = 0; x < 200; x++) {
@@ -189,30 +199,35 @@ function map4(): MapData {
   b.set(14, G - 1, D.JUMP_PAD);
   b.ground(20, 36, G - 7);
   b.set(26, G - 8, D.SPIKE_UP);
+  b.set(31, G - 8, D.SPIKE_UP);
   b.ground(36, 44, G);
   b.set(41, G - 1, D.JUMP_PAD);
   b.ground(46, 62, G - 8);
   b.set(50, G - 9, D.CHECKPOINT);
   b.set(56, G - 9, D.SPIKE_UP);
+  b.set(57, G - 9, D.SPIKE_UP);
   b.ground(62, 80, G - 4);
   b.row(64, 70, G - 7, D.PLATFORM);
   b.row(72, 78, G - 9, D.PLATFORM);
   b.row(64, 80, G - 5, D.SPIKE_UP);
   b.ground(80, 96, G - 11);
   b.set(88, G - 12, D.SPIKE_UP);
+  b.set(92, G - 12, D.SPIKE_UP);
   b.ground(96, 110, G);
   b.set(98, G - 1, D.JUMP_PAD);
   b.set(104, G - 1, D.JUMP_PAD);
   b.rect(101, G - 9, 102, G, D.BLOCK);
   b.ground(110, 126, G - 8);
   b.set(114, G - 9, D.CHECKPOINT);
-  b.ground(130, 134, G - 9);
+  b.set(120, G - 9, D.SPIKE_UP);
+  b.ground(131, 134, G - 9); // narrower ice pillar
   b.ground(138, 142, G - 9);
   b.set(136, G - 2, D.SPIKE_UP);
   b.ground(134, 138, G - 1);
   b.ground(146, 180, G - 6);
   b.set(152, G - 7, D.SPIKE_UP);
   b.set(158, G - 7, D.SPIKE_UP);
+  b.set(162, G - 7, D.SPIKE_UP);
   b.finish(166, G - 6);
   b.decorate([D.DECO_CRYSTAL, D.DECO_ROCK, D.DECO_GRASS], 4, 9);
   return b.build();
@@ -270,6 +285,7 @@ function map6(): MapData {
   b.ground(0, 16, G);
   b.set(3, G - 1, D.START);
   b.ground(22, 28, G - 3);
+  b.set(27, G - 4, D.SPIKE_UP);
   b.ground(34, 40, G - 6);
   b.ground(47, 53, G - 3);
   b.set(50, G - 4, D.CHECKPOINT);
@@ -279,15 +295,18 @@ function map6(): MapData {
   b.ground(83, 100, G - 5);
   b.set(88, G - 6, D.SPIKE_UP);
   b.set(94, G - 6, D.SPIKE_UP);
+  b.set(99, G - 6, D.SPIKE_UP);
   b.ground(106, 112, G - 8);
   b.set(108, G - 9, D.CHECKPOINT);
   b.ground(119, 123, G - 4);
   b.set(121, G - 5, D.JUMP_PAD);
   b.ground(128, 140, G - 11);
+  b.set(134, G - 12, D.SPIKE_UP);
   b.ground(146, 150, G - 10);
   b.ground(156, 200, G - 6);
   b.set(162, G - 7, D.SPIKE_UP);
   b.set(168, G - 7, D.SPIKE_UP);
+  b.set(173, G - 7, D.SPIKE_UP);
   b.finish(178, G - 6);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_LAMP, D.DECO_BUSH], 3, 21);
   return b.build();
@@ -304,15 +323,17 @@ function map7(): MapData {
   b.row(28, 34, G - 3, D.SPIKE_UP);
   b.row(27, 35, G - 5, D.PLATFORM);
   b.ground(43, 60, G);
+  b.set(48, G - 1, D.SPIKE_UP);
   b.set(52, G - 1, D.JUMP_PAD);
   b.rect(55, G - 6, 57, G, D.BLOCK);
   b.ground(60, 80, G - 3);
   b.set(64, G - 4, D.CHECKPOINT);
   b.set(70, G - 4, D.SPIKE_UP);
   b.set(71, G - 4, D.SPIKE_UP);
-  b.ground(84, 120, G);
+  b.ground(85, 120, G); // gap widened 4 -> 5
   b.rect(90, G - 2, 92, G, D.BLOCK);
   b.set(96, G - 1, D.SPIKE_UP);
+  b.set(97, G - 1, D.SPIKE_UP);
   b.finish(104, G);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_BUSH], 3, 4);
   return b.build();
@@ -346,6 +367,7 @@ function map8(): MapData {
   b.ground(72, 90, G - 1);
   b.set(76, G - 2, D.CHECKPOINT);
   b.set(84, G - 2, D.SPIKE_UP);
+  b.set(85, G - 2, D.SPIKE_UP);
   // orb chain over a long pit
   b.set(99, G - 4, D.DASH_ORB);
   b.set(108, G - 4, D.DASH_ORB);
@@ -353,12 +375,14 @@ function map8(): MapData {
   b.set(118, G - 1, D.CHECKPOINT);
   b.row(122, 134, G, D.CONVEYOR_R);
   b.set(128, G - 1, D.SPIKE_UP);
+  b.set(132, G - 1, D.SPIKE_UP);
   // low door: dash through the cracked bottom
   b.rect(140, 0, 142, G - 2, D.BLOCK);
   b.rect(140, G - 2, 142, G, D.CRACKED);
   b.ground(146, 200, G);
   b.row(150, 156, G, D.CONVEYOR_L);
   b.set(160, G - 1, D.SPIKE_UP);
+  b.set(166, G - 1, D.SPIKE_UP);
   b.finish(172, G);
   pitSpikes(b);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_GRASS, D.DECO_BUSH], 3, 31);
@@ -423,6 +447,7 @@ function map10(): MapData {
   b.row(20, 34, G, D.CRUMBLE); // keep running!
   b.ground(34, 46, G);
   b.set(36, G - 1, D.CHECKPOINT);
+  b.set(40, G - 1, D.SPIKE_UP);
   b.set(43, G - 1, D.PORTAL_A);
   b.rect(46, 3, 52, G, D.GROUND); // solid rock: only the portal goes through
   b.ground(52, 66, G);
@@ -441,6 +466,7 @@ function map10(): MapData {
   b.ground(110, 130, G);
   b.set(112, G - 1, D.CHECKPOINT);
   b.set(118, G - 1, D.SPIKE_UP);
+  b.set(121, G - 1, D.SPIKE_UP);
   b.set(126, G - 1, D.PORTAL_A);
   b.rect(130, 3, 134, G, D.GROUND);
   b.ground(134, 150, G);
@@ -449,6 +475,8 @@ function map10(): MapData {
   b.row(154, 160, 3, D.SPIKE_DOWN);
   b.ground(164, 200, G);
   b.set(170, G - 1, D.SPIKE_UP);
+  b.set(175, G - 1, D.SPIKE_UP);
+  b.set(176, G - 1, D.SPIKE_UP);
   b.finish(182, G);
   pitSpikes(b, 3);
   b.decorate([D.DECO_MUSHROOM, D.DECO_CRYSTAL, D.DECO_ROCK], 3, 29);
@@ -477,12 +505,14 @@ function map11(): MapData {
   b.row(80, 92, G - 2, D.SW_BLUE);
   b.ground(92, 100, G - 2);
   b.set(94, G - 3, D.CHECKPOINT);
+  b.set(98, G - 3, D.SPIKE_UP);
   // beat blocks + crumble
   b.row(102, 106, G - 3, D.BEAT_B);
   b.row(108, 112, G - 5, D.BEAT_A);
   b.row(114, 120, G - 4, D.CRUMBLE);
   b.ground(122, 140, G - 4);
   b.set(124, G - 5, D.CHECKPOINT);
+  b.set(128, G - 5, D.SPIKE_UP);
   b.set(132, G - 5, D.PORTAL_B);
   b.rect(138, 0, 140, G - 4, D.GROUND);
   b.ground(150, 170, G - 1);
@@ -497,6 +527,7 @@ function map11(): MapData {
   b.set(193, G - 4, D.CHECKPOINT);
   b.set(208, G - 4, D.SPIKE_UP);
   b.set(209, G - 4, D.SPIKE_UP);
+  b.set(214, G - 4, D.SPIKE_UP);
   b.finish(220, G - 3);
   pitSpikes(b);
   b.decorate([D.DECO_ROCK, D.DECO_CRYSTAL], 4, 41);

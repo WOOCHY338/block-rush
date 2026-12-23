@@ -101,7 +101,7 @@ export function SettingsScreen() {
             </div>
             <div className="col" style={{ gap: 8 }}>
               <input className="input" value={sbUrl} onChange={(e) => setSbUrl(e.target.value)} placeholder="https://xxxx.supabase.co" autoComplete="off" spellCheck={false} />
-              <input className="input" value={sbKey} onChange={(e) => setSbKey(e.target.value)} placeholder={build && !custom ? 'anon 키 (비워 두면 기본 키 사용)' : 'anon public 키 (eyJ...)'} autoComplete="off" spellCheck={false} />
+              <input className="input" value={sbKey} onChange={(e) => setSbKey(e.target.value)} placeholder={build && !custom ? 'anon 키 (비워 두면 기본 키 사용)' : 'publishable 키 (sb_publishable_...) 또는 anon 키'} autoComplete="off" spellCheck={false} />
               <div className="row" style={{ flexWrap: 'wrap' }}>
                 <Btn disabled={testing} onClick={() => void testServer()}>{testing ? '확인 중...' : '연결 테스트'}</Btn>
                 <Btn variant="primary" disabled={testing} onClick={() => void applyServer()}>저장하고 연결</Btn>

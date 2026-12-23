@@ -41,7 +41,17 @@ export class PeerLink {
   private parts = new Map<string, string[]>();
   private chunkSeq = 0;
   closed = false;
-  onPacket: (p: Packet, fast: boolean) => void = () => undefined;
+  /** Packets that arrive before the owner installs onPacket (the remote side may send its first
+   *  call the moment the channel opens, while our waitOpen() poll has not resolved yet). */
+  private early: [Packet, boolean][] | null = [];
+  private handler: (p: Packet, fast: boolean) => void = () => undefined;
+  get onPacket() { return this.handler; }
+  set onPacket(fn: (p: Packet, fast: boolean) => void) {
+    this.handler = fn;
+    const q = this.early;
+    this.early = null;
+    if (q) for (const [p, f] of q) fn(p, f);
+  }
   onClose: (why: string) => void = () => undefined;
   private dcTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -61,26 +71,41 @@ export class PeerLink {
     if (dc.label === 'snap') this.snap = dc;
     else this.ctl = dc;
     dc.onmessage = (e) => this.receive(String(e.data), dc.label === 'snap');
-    dc.onclose = () => { if (dc.label === 'ctl') this.close('channel-closed'); };
+    dc.onopen = () => this.poke();
+    dc.onclose = () => { if (dc.label === 'ctl') this.close('channel-closed'); else this.poke(); };
+    this.poke();
   }
 
   ready(): boolean { return this.ctl?.readyState === 'open'; }
 
+  /** Event-driven (channel open / close), not polled: timers in a background tab are throttled
+   *  to once a second or even once a minute, which used to time the link out on a hidden host. */
   waitOpen(ms: number): Promise<void> {
     return new Promise((res, rej) => {
-      const t0 = Date.now();
-      const check = () => {
-        if (this.closed) return rej(new P2PError('closed', 'closed'));
-        if (this.ctl?.readyState === 'open' && (!this.snap || this.snap.readyState !== 'connecting')) return res();
-        if (Date.now() - t0 > ms) {
-          const ice = this.pc.iceConnectionState;
-          return rej(new P2PError(ice === 'failed' || ice === 'checking' || ice === 'disconnected' ? 'ice-failed' : 'timeout', 'ice ' + ice));
-        }
-        setTimeout(check, 50);
+      let done = false;
+      const finish = (err: P2PError | null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        this.waiters.delete(check);
+        if (err) rej(err); else res();
       };
+      const check = () => {
+        if (this.closed) return finish(new P2PError('closed', 'closed'));
+        if (this.ctl?.readyState === 'open' && (!this.snap || this.snap.readyState !== 'connecting')) finish(null);
+      };
+      const t = setTimeout(() => {
+        check();
+        const ice = this.pc.iceConnectionState;
+        finish(new P2PError(ice === 'failed' || ice === 'checking' || ice === 'disconnected' ? 'ice-failed' : 'timeout', 'ice ' + ice));
+      }, ms);
+      this.waiters.add(check);
       check();
     });
   }
+
+  private waiters = new Set<() => void>();
+  private poke() { for (const w of [...this.waiters]) w(); }
 
   private receive(raw: string, fast: boolean) {
     if (raw.charCodeAt(0) === 126 /* ~ */) {
@@ -94,7 +119,8 @@ export class PeerLink {
     }
     let p: Packet;
     try { p = JSON.parse(raw) as Packet; } catch { return; }
-    this.onPacket(p, fast);
+    if (this.early) { if (this.early.length < 256) this.early.push([p, fast]); return; }
+    this.handler(p, fast);
   }
 
   send(p: Packet, fast = false) {
@@ -133,6 +159,7 @@ export class PeerLink {
     try { this.ctl?.close(); } catch { /* */ }
     try { this.snap?.close(); } catch { /* */ }
     try { this.pc.close(); } catch { /* */ }
+    this.poke();
     this.onClose(why);
   }
 }

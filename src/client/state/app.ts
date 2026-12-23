@@ -230,7 +230,12 @@ export function wireRealtime() {
   net.on('room:joined', (p: { roomId: string; state: RoomState; chat: ChatMsg[] }) => {
     setState({ room: p.state, chat: p.chat });
     const cur = state.screen.name;
-    if (cur !== 'race' && cur !== 'room') go({ name: 'room' });
+    if (cur === 'race' && p.state.phase === 'waiting' && !(state.result && state.result.raceId === state.race?.start.raceId)) {
+      // reconnected after the race ended without us (race:result was missed): leave the frozen race screen
+      setState({ race: null });
+      toast('연결이 끊긴 사이 경기가 끝났어요.', 'info');
+      go({ name: 'room' }, { replace: true });
+    } else if (cur !== 'race' && cur !== 'room') go({ name: 'room' });
   });
   net.on('room:state', (r: RoomState) => {
     if (state.room && state.room.id !== r.id) return;

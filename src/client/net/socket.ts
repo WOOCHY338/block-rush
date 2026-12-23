@@ -315,12 +315,12 @@ class Net {
     acceptOffer(h.sig, m).then((link) => {
       if (this.host !== h || h.room.closed) { link.close('closed'); return; }
       h.links.set(m.from, link);
-      link.onPacket = (p) => h.room.message(m.from, p);
       link.onClose = () => {
         if (h.links.get(m.from) === link) h.links.delete(m.from);
         h.room.disconnect(m.from);
       };
       h.room.connect(m.from);
+      link.onPacket = (p) => h.room.message(m.from, p); // flushes packets that arrived during waitOpen()
     }).catch((e) => console.warn('[p2p] accept failed', e));
   }
 

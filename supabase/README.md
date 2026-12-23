@@ -4,6 +4,10 @@ Supabase (free plan) stores **accounts/profiles, room hearts, published user map
 best records**. Multiplayer rooms are **P2P**: the host's browser runs the race, and Supabase
 Realtime (presence/broadcast) is only used to find rooms and connect players to the host.
 Without Supabase settings the game runs in offline mode (localStorage).
+There is no game server. See the main [README](../README.md) (Korean) for the overview.
+
+The live site (https://blockdash.kro.kr, also https://woochy338.github.io/block-rush/) already has
+its Supabase project (Seoul) with this schema applied; the steps below are for a fork or a new project.
 
 ## 1. Create the project
 
@@ -18,7 +22,7 @@ Without Supabase settings the game runs in offline mode (localStorage).
 
 Pick any of these:
 
-- **GitHub Pages build**: repository **Settings → Secrets and variables → Actions → Variables**,
+- **GitHub Pages build** (what the live site uses): repository **Settings → Secrets and variables → Actions → Variables**,
   add `SUPABASE_URL` and `SUPABASE_ANON_KEY`. `pages.yml` passes them to the build as
   `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`, and `keepalive.yml` uses them too.
 - **Local dev**: create `src/client/.env.local` (Vite's root is `src/client`):
@@ -41,12 +45,13 @@ The anon key is meant to be public; the data is protected by RLS and column priv
      scopes, no Google review is needed.
 2. **Credentials → Create credentials → OAuth client ID → Web application**
    - Authorized redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`
-   - (Authorized JavaScript origins are optional: `https://woochy338.github.io`, `http://localhost:5173`)
+   - (Authorized JavaScript origins are optional: `https://blockdash.kro.kr`, `https://woochy338.github.io`, `http://localhost:5173`)
 3. Supabase **Authentication → Sign In / Providers → Google**: enable it and paste the
    **Client ID** and **Client Secret**.
 4. Supabase **Authentication → URL Configuration**
-   - Site URL: `https://woochy338.github.io/block-rush/`
-   - Redirect URLs: `https://woochy338.github.io/block-rush/**`, `http://localhost:5173/**`
+   - Site URL: `https://blockdash.kro.kr`
+   - Redirect URLs: `https://blockdash.kro.kr/**`, `https://woochy338.github.io/block-rush/**`,
+     `http://localhost:5173/**`
 5. To let guests link their account to Google (keeping their progress and user id): turn ON
    **Authentication → Sign In / Providers → "Allow manual linking"**.
 
