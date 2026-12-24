@@ -17,7 +17,7 @@ export type Sfx =
   | 'jump' | 'airjump' | 'land' | 'pad' | 'die' | 'respawn' | 'checkpoint' | 'finish' | 'win'
   | 'count' | 'go' | 'tick' | 'click' | 'hover' | 'coin' | 'buy' | 'error' | 'chat' | 'join'
   | 'leave' | 'ready' | 'place' | 'erase' | 'undo' | 'levelup' | 'open'
-  | 'dash' | 'break' | 'crumble' | 'switch' | 'orb' | 'portal' | 'boost';
+  | 'dash' | 'break' | 'crumble' | 'switch' | 'orb' | 'portal' | 'boost' | 'draft';
 export type MusicId = BgmId | 'menu' | 'results';
 
 interface Volumes { master: number; sfx: number; music: number }
@@ -325,6 +325,14 @@ const SFX: Record<Sfx, SfxDef> = {
     tone(s, { w: 'p25', f: midi(83), at: 0.07, d: 0.14, v: 0.08 });
     noise(s, { type: 'highpass', f: 2500, d: 0.18, v: 0.1, a: 0.01 });
   }],
+  draft: [0.55, (s) => {
+    // slipstream whoosh: long airy sweep up then away, with a bright rising chime
+    noise(s, { type: 'bandpass', f: 500, f2: 5200, q: 0.9, d: 0.45, v: 0.34, a: 0.06 });
+    noise(s, { type: 'highpass', f: 3000, at: 0.12, d: 0.3, v: 0.08, a: 0.02 });
+    tone(s, { w: 'sawtooth', f: 160, f2: 620, sd: 0.3, d: 0.36, v: 0.07, lp: 1800 });
+    tone(s, { w: 'p25', f: midi(81), at: 0.05, d: 0.08, v: 0.07 });
+    tone(s, { w: 'p25', f: midi(88), at: 0.11, d: 0.16, v: 0.07, vib: [8, 15] });
+  }],
   open: [0.2, (s) => {
     noise(s, { type: 'bandpass', f: 500, f2: 2800, q: 1.4, d: 0.17, a: 0.07, v: 0.09 });
     tone(s, { w: 'sine', f: 300, f2: 600, d: 0.1, v: 0.03, a: 0.02 });
@@ -332,7 +340,7 @@ const SFX: Record<Sfx, SfxDef> = {
 };
 
 /** Sfx that get ±3% random pitch so repeats don't sound machine-gunned. */
-const VARY = new Set<Sfx>(['jump', 'airjump', 'land', 'pad', 'place', 'erase', 'hover', 'click', 'chat', 'coin', 'die', 'dash', 'break', 'crumble', 'boost']);
+const VARY = new Set<Sfx>(['jump', 'airjump', 'land', 'pad', 'place', 'erase', 'hover', 'click', 'chat', 'coin', 'die', 'dash', 'break', 'crumble', 'boost', 'draft']);
 
 // ───────────────────────────────── music ─────────────────────────────────
 

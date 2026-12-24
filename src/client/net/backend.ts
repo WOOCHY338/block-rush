@@ -467,6 +467,9 @@ function koreanError(e: PgErr | Error | null | undefined, fallback = '요청에 
   if (/identity_already_exists|already linked|already been linked|already registered|identity is already/i.test(msg + ' ' + code)) return new ApiError('이미 다른 BLOCK RUSH 계정에 연결된 구글 계정이에요.');
   if (/manual_linking_disabled|manual linking/i.test(msg + ' ' + code)) return new ApiError('Supabase 프로젝트에서 계정 연결(Manual Linking)이 꺼져 있어요. 관리자에게 알려 주세요.');
   if (/provider is not enabled|Unsupported provider|validation_failed/i.test(msg)) return new ApiError('Supabase 프로젝트에서 구글 로그인이 아직 설정되지 않았어요.');
+  if (/\bbanned\b/.test(msg)) return new ApiError('이용이 제한된 계정이에요.');
+  if (/economy_rejected/.test(msg)) return new ApiError('저장할 수 없는 변경이라 서버에 저장된 상태로 되돌렸어요.');
+  if (/copied_record|bad_record/.test(msg)) return new ApiError('기록을 검증하지 못했어요.');
   if (/already_sent/.test(msg)) return new ApiError('오늘은 이미 하트를 보냈어요.');
   if (/self_heart/.test(msg)) return new ApiError('내 방에는 하트를 줄 수 없어요.');
   if (/map_limit/.test(msg)) return new ApiError('맵은 1인당 30개까지 출시할 수 있어요. 오래된 맵을 출시 취소해 주세요.');
@@ -513,6 +516,8 @@ export class SupabaseBackend implements Backend {
   private fullCache = new Map<string, { at: number; map: MapFull }>();
   private recCache = new Map<string, { at: number; rows: RecordRow[] }>();
   private verified = new Map<string, boolean>();
+  /** messages for the player that don't belong to a call they made (set by boot.ts) */
+  onNotice: ((text: string) => void) | null = null;
   private pendingPlays = new Map<string, number>();
   private playsTimer: ReturnType<typeof setTimeout> | null = null;
   private cache = new MapDataCache();
@@ -611,12 +616,26 @@ export class SupabaseBackend implements Backend {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
     this.dirty = false;
     const run = (async () => {
-      const r = await this.sb.rpc('save_profile', this.body(this.profile!));
+      const sent = this.body(this.profile!);
+      const r = await this.sb.rpc('save_profile', sent);
       if (r.error) {
         const err = koreanError(r.error, '진행 상황을 저장하지 못했어요.');
+        if (/economy_rejected/.test(r.error.message ?? '')) {
+          // the server refused this state (see supabase/ANTICHEAT.md): go back to what it has stored
+          await this.loadProfile().catch(() => undefined);
+          this.dirty = false;
+          throw err;
+        }
         // keep trying in the background unless the row itself is invalid
-        if (!/23505|23514/.test(r.error.code ?? '')) { this.dirty = true; this.saveTimer = setTimeout(() => void this.saveProfile().catch(() => undefined), 8000); }
+        if (!/23505|23514/.test(r.error.code ?? '') && !/banned/.test(r.error.message ?? '')) { this.dirty = true; this.saveTimer = setTimeout(() => void this.saveProfile().catch(() => undefined), 8000); }
         throw err;
+      }
+      // the server caps daily earnings: adopt its numbers, keeping what was earned while saving
+      const got = r.data as { coins: number; xp: number; clamped: boolean } | null;
+      if (got && typeof got === 'object' && got.clamped && this.profile) {
+        this.profile.coins = Math.max(0, this.profile.coins + got.coins - sent.p.coins);
+        this.profile.xp = Math.max(0, this.profile.xp + got.xp - sent.p.xp);
+        this.onNotice?.('오늘 받을 수 있는 코인·경험치 한도에 도달했어요. 내일 다시 받을 수 있어요.');
       }
     })();
     this.saving = run;
@@ -923,22 +942,31 @@ export class SupabaseBackend implements Backend {
     if (map.status !== 'published') return [];
     const c = this.recCache.get(map.id);
     if (!fresh && c && Date.now() - c.at < RECORDS_TTL) return c.rows;
-    const r = await this.sb.from('records').select('user_id,ms,inputs,profiles(nickname,look)').eq('map_id', map.id).order('ms', { ascending: true }).limit(10);
-    if (r.error) return c?.rows ?? [];
     type Row = { user_id: string; ms: number; inputs: string; profiles: { nickname: string; look: Look } | { nickname: string; look: Look }[] | null };
     const rows: RecordRow[] = [];
-    for (const x of r.data as unknown as Row[]) {
-      // viewers re-simulate the replay: rows that don't reproduce their time are dropped
-      const vk = `${map.id}|${map.updatedAt}|${x.user_id}|${x.ms}`;
-      let good = this.verified.get(vk);
-      if (good === undefined) {
-        const ms = replayMs(map.data, x.inputs, map.airJumps, map.dashes ?? 0);
-        good = ms > 0 && Math.abs(ms - x.ms) <= 1;
-        this.verified.set(vk, good);
+    // forged rows are skipped, so read on until the board is full (at most 5 pages)
+    const found: Row[] = [];
+    for (let page = 0; page < 5 && rows.length < 10; page++) {
+      const r = await this.sb.from('records').select('user_id,ms,inputs,profiles(nickname,look)').eq('map_id', map.id)
+        .order('ms', { ascending: true }).order('user_id', { ascending: true }).range(page * 10, page * 10 + 9);
+      if (r.error) { if (page === 0) return c?.rows ?? []; break; }
+      found.length = 0;
+      found.push(...(r.data as unknown as Row[]));
+      for (const x of found) {
+        if (rows.length >= 10) break;
+        // viewers re-simulate the replay: rows that don't reproduce their time are dropped
+        const vk = `${map.id}|${map.updatedAt}|${x.user_id}|${x.ms}`;
+        let good = this.verified.get(vk);
+        if (good === undefined) {
+          const ms = replayMs(map.data, x.inputs, map.airJumps, map.dashes ?? 0);
+          good = ms > 0 && Math.abs(ms - x.ms) <= 1;
+          this.verified.set(vk, good);
+        }
+        if (!good) continue;
+        const pr = Array.isArray(x.profiles) ? x.profiles[0] : x.profiles;
+        rows.push({ userId: x.user_id, nickname: pr?.nickname ?? '알 수 없음', ms: x.ms, look: pr?.look ? sanitizeLook(pr.look, ALL_ITEMS) : null });
       }
-      if (!good) continue;
-      const pr = Array.isArray(x.profiles) ? x.profiles[0] : x.profiles;
-      rows.push({ userId: x.user_id, nickname: pr?.nickname ?? '알 수 없음', ms: x.ms, look: pr?.look ? sanitizeLook(pr.look, ALL_ITEMS) : null });
+      if (found.length < 10) break;
     }
     this.recCache.set(map.id, { at: Date.now(), rows });
     return rows;

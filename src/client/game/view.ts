@@ -4,7 +4,7 @@ import { TILE, T, IS_DECO, IS_ANIM, type ThemeId } from '../../shared/tiles.ts';
 import { Level, moverPos } from '../../shared/map.ts';
 import {
   P as PHYS, EV_JUMP, EV_AIRJUMP, EV_LAND, EV_PAD, EV_DIE, EV_RESPAWN, EV_CHECKPOINT, EV_FINISH,
-  EV_DASH, EV_BREAK, EV_ORB, EV_SWITCH, EV_PORTAL, EV_BOOST, EV_CRUMBLE,
+  EV_DASH, EV_BREAK, EV_ORB, EV_SWITCH, EV_PORTAL, EV_BOOST, EV_CRUMBLE, EV_DRAFT, DRAFT,
   beatPhase, beatLeft, isGone, crumbleAt, type PlayerState,
 } from '../../shared/physics.ts';
 import { colorOf, type Look } from '../../shared/cosmetics.ts';
@@ -38,6 +38,8 @@ export interface Actor {
   rank: number | null;
   /** In a RUSH dash this tick (local state or snapshot flag bit 32). */
   dashing: boolean;
+  /** Draft (슬립스트림) boost active (local state or snapshot flag bit 64). */
+  drafting: boolean;
 }
 
 interface Particle {
@@ -155,7 +157,7 @@ export class GameView {
     const a: Actor = {
       id, look, name, self, x: this.level.startX - PHYS.W / 2, y: this.level.startY - PHYS.H, vx: 0, vy: 0,
       grounded: true, face: 1, dead: false, finished: false, anim: 'idle', animT: 0, sx: 1, sy: 1, flash: 0,
-      ghosts: [], ghostT: 0, trailT: 0, rank: null, dashing: false,
+      ghosts: [], ghostT: 0, trailT: 0, rank: null, dashing: false, drafting: false,
     };
     this.actors.set(id, a);
     return a;
@@ -257,6 +259,14 @@ export class GameView {
       if (a.self) this.shake(1.4, 0.1);
       if (near && !this.muted) audio.play('boost', { vol: loud, pan });
     }
+    if (ev & EV_DRAFT) {
+      a.sx = 1.3; a.sy = 0.8;
+      a.drafting = true;
+      this.ring(fx, fy - 6, '#7fe8ff');
+      this.burst(fx - a.face * 6, fy - 6, 10, '#bff6ff', { spread: 1.6, up: 0.5, life: 18, kind: 2 });
+      if (a.self) { this.shake(1.2, 0.1); this.flash('#7fe8ff', 0.08); }
+      if (near && !this.muted) audio.play('draft', { vol: loud, pan });
+    }
     if (ev & EV_FINISH) {
       a.sx = 0.7; a.sy = 1.3;
       this.confetti(fx, fy - 10, a.self ? 40 : 14);
@@ -345,8 +355,8 @@ export class GameView {
       // afterimages at high speed
       a.ghostT += dt;
       const fast = Math.abs(a.vx) > PHYS.MAX_RUN * 0.92 || a.vy < -6;
-      const gap = a.dashing ? 0.016 : Math.abs(a.vx) > PHYS.MAX_RUN * 1.3 ? 0.03 : 0.05;
-      if ((fast || a.dashing) && !a.dead && a.ghostT > gap && (settings.get().afterimage || a.dashing)) {
+      const gap = a.dashing ? 0.016 : a.drafting ? 0.035 : Math.abs(a.vx) > PHYS.MAX_RUN * 1.3 ? 0.03 : 0.05;
+      if ((fast || a.dashing || a.drafting) && !a.dead && a.ghostT > gap && (settings.get().afterimage || a.dashing || a.drafting)) {
         a.ghostT = 0;
         a.ghosts.push({ x: a.x, y: a.y, f: this.frameOf(a), flip: a.face < 0, life: 1 });
         if (a.ghosts.length > (a.dashing ? 7 : 4)) a.ghosts.shift();
@@ -354,6 +364,14 @@ export class GameView {
       if (a.dashing && !a.dead && Math.random() < 0.6 * k) {
         // speed lines
         this.spawn({ x: a.x + PHYS.W / 2 - a.face * (6 + Math.random() * 6), y: a.y + 2 + Math.random() * (PHYS.H - 4), vx: -a.face * 1.5, vy: 0, life: 8, max: 8, color: '#f2f5fa', size: 1, g: 0, drag: 0.9, kind: 0 });
+      }
+      if (a.drafting && !a.dead && Math.random() < 0.75 * k) {
+        // slipstream wind lines: long cyan streaks streaming past the body
+        const len = 3 + Math.floor(Math.random() * 4);
+        const y = a.y - 2 + Math.random() * (PHYS.H + 4);
+        for (let j = 0; j < len; j++) {
+          this.spawn({ x: a.x + PHYS.W / 2 - a.face * (4 + Math.random() * 4 + j), y, vx: -a.face * 2.2, vy: 0, life: 10, max: 10, color: j === 0 ? '#ffffff' : '#7fe8ff', size: 1, g: 0, drag: 0.94, kind: 0 });
+        }
       }
       for (const g of a.ghosts) g.life -= dt * 5;
       a.ghosts = a.ghosts.filter((g) => g.life > 0);
@@ -491,6 +509,7 @@ export class GameView {
     const list = [...this.actors.values()].sort((a, b) => Number(a.self) - Number(b.self));
     for (const a of list) this.drawActor(ctx, a, cx, cy);
     this.drawDashPip(ctx, cx, cy);
+    this.drawDraftGauge(ctx, cx, cy);
 
     // particles
     for (const p of this.particles) {
@@ -548,6 +567,36 @@ export class GameView {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(x - 1, y - 1, 1, 1);
     }
+  }
+
+  /** Slipstream gauge: a pixel arc around the followed player that fills while drafting. */
+  private drawDraftGauge(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+    const w = this.world;
+    if (!w || w.dead > 0 || w.finished) return;
+    // charging: fills up; boosted: the arc drains over the boost
+    const g = w.draftT > 0 ? w.draftT / DRAFT.TICKS : (w.draftG ?? 0) / DRAFT.FULL;
+    if (g <= 0) return;
+    const a = this.follow ? this.actors.get(this.follow) : undefined;
+    if (!a) return;
+    const ox = Math.round(a.x + PHYS.W / 2) - cx, oy = Math.round(a.y + PHYS.H / 2) - cy;
+    const N = 28, R = 12;
+    const lit = Math.round(g * N);
+    const boost = w.draftT > 0;
+    const pulse = boost ? (Math.floor(this.time * 12) % 2 === 0) : g > 0.85 && Math.floor(this.time * 10) % 2 === 0;
+    for (let i = 0; i < N; i++) {
+      // clockwise from the top
+      const ang = -Math.PI / 2 + (i / N) * Math.PI * 2;
+      const px = ox + Math.round(Math.cos(ang) * R), py = oy + Math.round(Math.sin(ang) * R);
+      if (i < lit) {
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = boost ? (pulse ? '#ffffff' : '#7fe8ff') : pulse ? '#ffffff' : '#5cf0ff';
+      } else {
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = '#1a1030';
+      }
+      ctx.fillRect(px, py, 1, 1);
+    }
+    ctx.globalAlpha = 1;
   }
 
   private drawActor(ctx: CanvasRenderingContext2D, a: Actor, cx: number, cy: number) {

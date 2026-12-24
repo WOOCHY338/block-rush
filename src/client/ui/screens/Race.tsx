@@ -45,6 +45,11 @@ export function RaceScreen() {
   const [myRank, setMyRank] = useState<number | null>(null);
   const [stale, setStale] = useState(false);
   const tickAcc = useRef(0);
+  // draft (슬립스트림) HUD: the gauge bar is written straight to the DOM every frame
+  const draftBarRef = useRef<HTMLElement>(null);
+  const draftBoxRef = useRef<HTMLDivElement>(null);
+  const [draftPop, setDraftPop] = useState(0);
+  const [chase, setChase] = useState(false);
 
   useEffect(() => {
     if (race) audio.music(race.start.settings.bgm);
@@ -93,6 +98,17 @@ export function RaceScreen() {
           const sess = sessRef.current;
           if (!sess) return;
           if (timeRef.current) timeRef.current.textContent = fmtMs(sess.elapsedMs());
+          const dh = sess.draftHud();
+          if (dh.enabled) {
+            const box = draftBoxRef.current, bar = draftBarRef.current;
+            const show = dh.boost || dh.gauge > 0;
+            if (box) box.style.visibility = show ? 'visible' : 'hidden';
+            if (bar) {
+              bar.style.width = `${Math.round((dh.boost ? 1 : dh.gauge) * 100)}%`;
+              bar.parentElement?.classList.toggle('boost', dh.boost);
+            }
+            if (dh.firedAt > draftPop && performance.now() - dh.firedAt < 1000) setDraftPop(dh.firedAt);
+          }
           tickAcc.current += dt;
           const c = sess.countdown();
           if (c !== count) setCount(c);
@@ -104,6 +120,8 @@ export function RaceScreen() {
             const mine = sess.finishes.find((f) => f.userId === myId);
             setMyRank(mine ? mine.rank : null);
             setStale(sess.stale());
+            const ch = sess.draftHud().catchup > 0;
+            if (ch !== chase) setChase(ch);
           }
         }}
       />
@@ -136,6 +154,16 @@ export function RaceScreen() {
             </div>
           ))}
         </div>
+        {race.start.draft && !sessRef.current?.spectator && !finished && (
+          <div className="hud-draft">
+            {draftPop > 0 && performance.now() - draftPop < 1000 && <div className="pop" key={draftPop}>드래프트!</div>}
+            <div ref={draftBoxRef} className="col" style={{ alignItems: 'center', gap: 3, visibility: 'hidden' }}>
+              <span className="lbl">슬립스트림</span>
+              <span className="gauge"><i ref={draftBarRef} /></span>
+            </div>
+          </div>
+        )}
+        {chase && !myRank && !finished && <div className="hud-chase" title="선두와 멀리 떨어져 있으면 최고 속도가 조금 오르고 드래프트 게이지가 빨리 차요.">추격 중 ▶</div>}
         {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
         {count === 0 && !remain && live.length > 0 && (sessRef.current?.elapsedMs() ?? 9999) < 900 && <div className="countdown"><div className="n go">GO!</div></div>}
         {myRank && !finished && (

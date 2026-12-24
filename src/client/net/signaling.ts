@@ -5,11 +5,14 @@
 import type { SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
 import type { RoomSummary } from '../../shared/protocol.ts';
 
-export type SignalKind = 'offer' | 'answer' | 'ice' | 'bye';
+/** relay / relay-ok / rd / rbye: the Supabase relay fallback when no direct WebRTC path exists (see relay.ts) */
+export type SignalKind = 'offer' | 'answer' | 'ice' | 'bye' | 'relay' | 'relay-ok' | 'rd' | 'rbye';
 export interface SignalMsg { from: string; to: string; kind: SignalKind; data: unknown }
 
 export interface RoomSignal {
-  /** send to a peer id, or to 'host' */
+  /** this tab's peer id on the channel */
+  readonly peerId: string;
+  /** send to a peer id, or to 'host', or to '*' (every member; used by the host's relay) */
   send(to: string, kind: SignalKind, data: unknown): void;
   close(): void;
 }
@@ -143,7 +146,7 @@ export class SupabaseSignaling implements Signaling {
       ch.on('broadcast', { event: 'sig' }, ({ payload }) => {
         const m = payload as SignalMsg;
         if (!m || m.from === this.peerId) return;
-        if (m.to === this.peerId || (asHost && m.to === 'host')) onSignal(m);
+        if (m.to === this.peerId || (asHost ? m.to === 'host' : m.to === '*')) onSignal(m);
       });
       let done = false;
       const timer = setTimeout(() => {
@@ -158,6 +161,7 @@ export class SupabaseSignaling implements Signaling {
           done = true;
           clearTimeout(timer);
           resolve({
+            peerId: this.peerId,
             send: (to, kind, data) => { void ch.send({ type: 'broadcast', event: 'sig', payload: { from: this.peerId, to, kind, data } satisfies SignalMsg }); },
             close: () => remove(ch),
           });
@@ -241,9 +245,10 @@ export class LocalSignaling implements Signaling {
     bc.onmessage = (e: MessageEvent<SignalMsg>) => {
       const m = e.data;
       if (!m || m.from === this.peerId) return;
-      if (m.to === this.peerId || (asHost && m.to === 'host')) onSignal(m);
+      if (m.to === this.peerId || (asHost ? m.to === 'host' : m.to === '*')) onSignal(m);
     };
     return {
+      peerId: this.peerId,
       send: (to, kind, data) => bc.postMessage({ from: this.peerId, to, kind, data } satisfies SignalMsg),
       close: () => bc.close(),
     };

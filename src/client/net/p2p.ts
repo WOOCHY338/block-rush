@@ -33,14 +33,54 @@ export class P2PError extends Error {
 
 const CHUNK = 15_000;
 
+/** What the room code needs from a connection to the host / a member (WebRTC or relayed). */
+export interface Link {
+  readonly closed: boolean;
+  /** true = packets travel through the Supabase relay (no direct P2P path) */
+  readonly relayed: boolean;
+  onPacket: (p: Packet, fast: boolean) => void;
+  onClose: (why: string) => void;
+  send(p: Packet, fast?: boolean): void;
+  closeSoon(why?: string): void;
+  close(why?: string): void;
+}
+
+/** Reassembles '~id|i|n|data' chunks; returns the full text when complete, else null. */
+export class Dechunker {
+  private parts = new Map<string, string[]>();
+  feed(raw: string): string | null {
+    if (raw.charCodeAt(0) !== 126 /* ~ */) return raw;
+    const a = raw.indexOf('|'), b = raw.indexOf('|', a + 1), c = raw.indexOf('|', b + 1);
+    const id = raw.slice(1, a), i = Number(raw.slice(a + 1, b)), n = Number(raw.slice(b + 1, c));
+    const arr = this.parts.get(id) ?? [];
+    arr[i] = raw.slice(c + 1);
+    this.parts.set(id, arr);
+    if (arr.filter((x) => x !== undefined).length !== n) return null;
+    this.parts.delete(id);
+    return arr.join('');
+  }
+}
+
+/** Splits a serialized packet into chunks of at most `size` characters (one string when small). */
+export function chunkify(raw: string, id: string, size = CHUNK): string[] {
+  if (raw.length <= size) return [raw];
+  const n = Math.ceil(raw.length / size);
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) out.push(`~${id}|${i}|${n}|${raw.slice(i * size, (i + 1) * size)}`);
+  return out;
+}
+
 /** One established peer connection. */
-export class PeerLink {
+export class PeerLink implements Link {
+  readonly relayed = false;
   readonly pc: RTCPeerConnection;
   private ctl: RTCDataChannel | null = null;
   private snap: RTCDataChannel | null = null;
-  private parts = new Map<string, string[]>();
+  private chunks = new Dechunker();
   private chunkSeq = 0;
   closed = false;
+  /** why the link closed ('ice-failed', 'channel-closed', ...) */
+  closeReason = '';
   /** Packets that arrive before the owner installs onPacket (the remote side may send its first
    *  call the moment the channel opens, while our waitOpen() poll has not resolved yet). */
   private early: [Packet, boolean][] | null = [];
@@ -91,7 +131,8 @@ export class PeerLink {
         if (err) rej(err); else res();
       };
       const check = () => {
-        if (this.closed) return finish(new P2PError('closed', 'closed'));
+        // a link that died of ICE failure is an ICE failure, not a refusal (used to surface as "closed")
+        if (this.closed) return finish(this.closeReason.startsWith('ice-') ? new P2PError('ice-failed', this.closeReason) : new P2PError('closed', 'closed'));
         if (this.ctl?.readyState === 'open' && (!this.snap || this.snap.readyState !== 'connecting')) finish(null);
       };
       const t = setTimeout(() => {
@@ -107,16 +148,9 @@ export class PeerLink {
   private waiters = new Set<() => void>();
   private poke() { for (const w of [...this.waiters]) w(); }
 
-  private receive(raw: string, fast: boolean) {
-    if (raw.charCodeAt(0) === 126 /* ~ */) {
-      // chunk: ~id|i|n|data
-      const a = raw.indexOf('|'), b = raw.indexOf('|', a + 1), c = raw.indexOf('|', b + 1);
-      const id = raw.slice(1, a), i = Number(raw.slice(a + 1, b)), n = Number(raw.slice(b + 1, c));
-      const arr = this.parts.get(id) ?? [];
-      arr[i] = raw.slice(c + 1);
-      this.parts.set(id, arr);
-      if (arr.filter((x) => x !== undefined).length === n) { this.parts.delete(id); raw = arr.join(''); } else return;
-    }
+  private receive(chunk: string, fast: boolean) {
+    const raw = this.chunks.feed(chunk); // chunk: ~id|i|n|data
+    if (raw === null) return;
     let p: Packet;
     try { p = JSON.parse(raw) as Packet; } catch { return; }
     if (this.early) { if (this.early.length < 256) this.early.push([p, fast]); return; }
@@ -134,11 +168,7 @@ export class PeerLink {
     }
     const c = this.ctl;
     if (!c || c.readyState !== 'open') return;
-    const raw = JSON.stringify(p);
-    if (raw.length <= CHUNK) { c.send(raw); return; }
-    const id = (++this.chunkSeq).toString(36);
-    const n = Math.ceil(raw.length / CHUNK);
-    for (let i = 0; i < n; i++) c.send(`~${id}|${i}|${n}|${raw.slice(i * CHUNK, (i + 1) * CHUNK)}`);
+    for (const part of chunkify(JSON.stringify(p), (++this.chunkSeq).toString(36))) c.send(part);
   }
 
   /** close after queued data has been flushed (or 1 s at most) */
@@ -155,6 +185,7 @@ export class PeerLink {
   close(why = 'bye') {
     if (this.closed) return;
     this.closed = true;
+    this.closeReason = why;
     if (this.dcTimer) clearTimeout(this.dcTimer);
     try { this.ctl?.close(); } catch { /* */ }
     try { this.snap?.close(); } catch { /* */ }

@@ -29,6 +29,8 @@ export const EV_SWITCH = 2048;
 export const EV_PORTAL = 4096;
 export const EV_BOOST = 8192;
 export const EV_CRUMBLE = 16384;
+/** Draft (slipstream) boost kicked in this tick (multiplayer races only). */
+export const EV_DRAFT = 32768;
 
 export const P = {
   W: 10,
@@ -66,6 +68,76 @@ export const P = {
   BEAT_WARN: 30,
 };
 
+/**
+ * Draft (슬립스트림) + mild catch-up for multiplayer races. Only active when step() gets a
+ * DraftCtx (the race host / online client pass one; solo, records, verifyRun and the solver never do).
+ */
+export const DRAFT = {
+  /** another racer must be ahead (+x) by MIN_DX..MAX_DX px and within MAX_DY px vertically */
+  MIN_DX: 1.5 * TILE,
+  MAX_DX: 7 * TILE,
+  MAX_DY: 1.5 * TILE,
+  /** the gauge only fills while actually running forward at least this fast */
+  MIN_VX: 1.2,
+  FULL: 1000,
+  FILL: 19, // per tick → ~53 ticks (0.88 s) to fill
+  FILL_CATCHUP: 13, // extra per tick at full catch-up → ~31 ticks (0.53 s)
+  DECAY: 12, // per tick when out of the slipstream (short gaps don't wipe the gauge)
+  TICKS: 72, // boost length (1.2 s)
+  MULT: 1.35, // max run speed multiplier while boosted (2.75 → 3.71 px/tick)
+  CD: 90, // cooldown after a boost (1.5 s) before the gauge can fill again
+  /** catch-up (rubber band): back half of the field, this far behind the leader in progress */
+  CATCHUP_FROM: 25 * TILE,
+  CATCHUP_RANGE: 35 * TILE, // full strength at 60 tiles behind
+  CATCHUP_SPEED: 0.07, // +7 % max run speed at full strength
+};
+
+/** Per-tick multiplayer context for the draft system, decided by whoever runs the race. */
+export interface DraftCtx {
+  /** another racer is in slipstream range ahead */
+  near: boolean;
+  /** catch-up strength 0..1 (0 for the front half of the field) */
+  catchup: number;
+}
+
+/** Minimal racer view used to compute a DraftCtx (host states or client snapshot data). */
+export interface DraftBody {
+  x: number; // hitbox left
+  y: number; // hitbox top
+  dead: boolean;
+  finished: boolean;
+}
+
+export const NO_DRAFT: DraftCtx = { near: false, catchup: 0 };
+
+/**
+ * Draft context for racer `me` given every other racer. Pure and deterministic: the race host
+ * calls it with its authoritative states, the replay verifier with the replayed ones.
+ */
+export function draftContext(level: Level, me: DraftBody, others: DraftBody[]): DraftCtx {
+  if (!others.length || me.finished) return NO_DRAFT;
+  let near = false;
+  const prog = (b: DraftBody) => (b.finished ? Math.max(level.finishX, b.x) : b.x);
+  const mine = prog(me);
+  let lead = mine;
+  let ahead = 0;
+  for (const o of others) {
+    const p = prog(o);
+    if (p > lead) lead = p;
+    if (p > mine) ahead++;
+    if (near || me.dead || o.dead || o.finished) continue;
+    const dx = o.x - me.x;
+    if (dx >= DRAFT.MIN_DX && dx <= DRAFT.MAX_DX && Math.abs(o.y - me.y) <= DRAFT.MAX_DY) near = true;
+  }
+  let catchup = 0;
+  const n = others.length + 1;
+  if (ahead >= Math.ceil(n / 2)) {
+    const k = (lead - mine - DRAFT.CATCHUP_FROM) / DRAFT.CATCHUP_RANGE;
+    catchup = k <= 0 ? 0 : k >= 1 ? 1 : Math.floor(k * 100) / 100;
+  }
+  return near || catchup ? { near, catchup } : NO_DRAFT;
+}
+
 export interface PlayerState {
   x: number; // hitbox left (px)
   y: number; // hitbox top (px)
@@ -96,6 +168,10 @@ export interface PlayerState {
   portalLock: number; // portal tile index the player must leave before it works again (-1 none)
   gone: number[]; // flat [tileIdx, untilTick(-1 = until respawn)] of broken/crumbled/collected tiles
   crumb: number[]; // flat [tileIdx, breakTick] of crumble blocks that are shaking
+  // --- draft (multiplayer races only; stays 0 without a DraftCtx)
+  draftG: number; // slipstream gauge 0..DRAFT.FULL
+  draftT: number; // boost ticks left
+  draftCd: number; // cooldown ticks left
 }
 
 export function spawnState(level: Level): PlayerState {
@@ -106,6 +182,7 @@ export function spawnState(level: Level): PlayerState {
     airJumps: 0, riding: -1, dead: 0,
     cpX: level.startX, cpY: level.startY, cpTile: -1, finished: false, airTicks: 0, boost: false,
     dash: 0, dashT: 0, dashDir: 1, dheld: false, sw: 0, cpSw: 0, swCd: 0, portalLock: -1, gone: [], crumb: [],
+    draftG: 0, draftT: 0, draftCd: 0,
   };
 }
 
@@ -126,6 +203,9 @@ export function normalizeState(s: PlayerState): PlayerState {
   if (typeof d.cpSw !== 'number') s.cpSw = 0;
   if (typeof d.swCd !== 'number') s.swCd = 0;
   if (typeof d.portalLock !== 'number') s.portalLock = -1;
+  if (typeof d.draftG !== 'number') s.draftG = 0;
+  if (typeof d.draftT !== 'number') s.draftT = 0;
+  if (typeof d.draftCd !== 'number') s.draftCd = 0;
   return s;
 }
 
@@ -230,9 +310,10 @@ function resetWorld(s: PlayerState, dashesAllowed: number): void {
 
 /**
  * Advance one player by one tick. `tick` is the race tick (drives moving platforms and beat blocks).
- * Returns event bit flags.
+ * Returns event bit flags. `draft` (multiplayer races only) enables the slipstream / catch-up
+ * system; without it the simulation is exactly the classic one.
  */
-export function step(level: Level, s: PlayerState, input: number, tick: number, airJumpsAllowed: number, dashesAllowed = 0): number {
+export function step(level: Level, s: PlayerState, input: number, tick: number, airJumpsAllowed: number, dashesAllowed = 0, draft?: DraftCtx): number {
   let ev = 0;
   cs = s;
   ctick = tick;
@@ -256,6 +337,7 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
       s.vx = 0; s.vy = 0; s.grounded = false; s.riding = -1; s.coyote = 0; s.buf = 0;
       s.airJumps = airJumpsAllowed; s.boost = false;
       resetWorld(s, dashesAllowed);
+      s.draftG = 0; s.draftT = 0; s.draftCd = 0;
       ev |= EV_RESPAWN;
     }
     return ev;
@@ -331,23 +413,48 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
   }
   s.dheld = dashBtn;
 
+  // --- draft (slipstream) gauge / boost and catch-up top speed
+  let maxRun = P.MAX_RUN;
+  if (draft && !s.finished) {
+    if (s.draftT === 0) {
+      if (s.draftCd > 0) {
+        s.draftCd--;
+      } else if (draft.near && s.vx >= DRAFT.MIN_VX) {
+        s.draftG += DRAFT.FILL + Math.floor(DRAFT.FILL_CATCHUP * draft.catchup);
+        if (s.draftG >= DRAFT.FULL) {
+          s.draftG = 0;
+          s.draftT = DRAFT.TICKS;
+          ev |= EV_DRAFT;
+        }
+      } else if (s.draftG > 0) {
+        s.draftG = Math.max(0, s.draftG - DRAFT.DECAY);
+      }
+    }
+    if (s.draftT > 0) {
+      maxRun *= DRAFT.MULT;
+      s.draftT--;
+      if (s.draftT === 0) s.draftCd = DRAFT.CD;
+    }
+    if (draft.catchup > 0) maxRun *= 1 + DRAFT.CATCHUP_SPEED * draft.catchup;
+  }
+
   // --- horizontal
-  const over = Math.abs(s.vx) > P.MAX_RUN;
+  const over = Math.abs(s.vx) > maxRun;
   if (s.dashT > 0) {
     s.vx = s.dashDir * P.DASH_VEL;
   } else if (dir !== 0) {
     s.face = dir;
     if (over && Math.sign(s.vx) === dir) {
       // momentum overflow: keep the extra speed and bleed it off slowly
-      s.vx = approach(s.vx, dir * P.MAX_RUN, s.grounded ? P.OVER_DECAY_GROUND : P.OVER_DECAY_AIR);
+      s.vx = approach(s.vx, dir * maxRun, s.grounded ? P.OVER_DECAY_GROUND : P.OVER_DECAY_AIR);
     } else if (s.grounded) {
       const turning = s.vx !== 0 && Math.sign(s.vx) !== dir;
-      s.vx = approach(s.vx, dir * P.MAX_RUN, turning ? P.TURN_ACCEL : P.GROUND_ACCEL);
+      s.vx = approach(s.vx, dir * maxRun, turning ? P.TURN_ACCEL : P.GROUND_ACCEL);
     } else {
-      s.vx = approach(s.vx, dir * P.MAX_RUN, Math.sign(s.vx) !== dir ? P.AIR_ACCEL * 1.4 : P.AIR_ACCEL);
+      s.vx = approach(s.vx, dir * maxRun, Math.sign(s.vx) !== dir ? P.AIR_ACCEL * 1.4 : P.AIR_ACCEL);
     }
   } else if (over) {
-    s.vx = approach(s.vx, Math.sign(s.vx) * P.MAX_RUN, s.grounded ? P.OVER_DECAY_GROUND : P.OVER_DECAY_AIR);
+    s.vx = approach(s.vx, Math.sign(s.vx) * maxRun, s.grounded ? P.OVER_DECAY_GROUND : P.OVER_DECAY_AIR);
   } else {
     s.vx = approach(s.vx, 0, s.grounded ? P.GROUND_DECEL : P.AIR_DECEL);
   }
@@ -533,6 +640,7 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
     s.vy = -3.2;
     s.vx = -s.face * 1.4;
     s.grounded = false; s.riding = -1; s.dashT = 0;
+    s.draftT = 0; s.draftG = 0;
     ev |= EV_DIE;
   } else if (die && s.finished) {
     // finished players are safe; just stop falling forever
@@ -585,7 +693,7 @@ export { hitsSolid };
 
 /** Pack a state into a compact array for network snapshots. */
 export function packFlags(s: PlayerState): number {
-  return (s.grounded ? 1 : 0) | (s.face < 0 ? 2 : 0) | (s.dead > 0 ? 4 : 0) | (s.finished ? 8 : 0) | (s.held ? 16 : 0) | (s.dashT > 0 ? 32 : 0);
+  return (s.grounded ? 1 : 0) | (s.face < 0 ? 2 : 0) | (s.dead > 0 ? 4 : 0) | (s.finished ? 8 : 0) | (s.held ? 16 : 0) | (s.dashT > 0 ? 32 : 0) | (s.draftT > 0 ? 64 : 0);
 }
 
 // ---------------------------------------------------------------------------

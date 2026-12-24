@@ -1,7 +1,8 @@
 // Authoritative race simulation run by the room host (ported from the old Node server).
 import { Level, type MapData, type MapSettings } from '../map.ts';
 import {
-  spawnState, step, packFlags, TICK_MS, INPUT_MASK, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT, type PlayerState,
+  spawnState, step, packFlags, draftContext, TICK_MS, INPUT_MASK, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT,
+  type PlayerState, type DraftCtx, type DraftBody,
 } from '../physics.ts';
 import type { Look } from '../cosmetics.ts';
 import {
@@ -33,6 +34,60 @@ export function randomId(prefix: string, len = 8): string {
   return prefix + s.slice(0, len);
 }
 
+/** Draft context for racer i of a field of authoritative states (undefined = draft off). */
+export function raceDraftCtx(level: Level, states: PlayerState[], i: number): DraftCtx | undefined {
+  if (states.length < 2) return undefined;
+  const body = (s: PlayerState): DraftBody => ({ x: s.x, y: s.y, dead: s.dead > 0, finished: s.finished });
+  const others: DraftBody[] = [];
+  for (let j = 0; j < states.length; j++) if (j !== i) others.push(body(states[j]));
+  return draftContext(level, body(states[i]), others);
+}
+
+/**
+ * Re-run a whole race from the host's step log ([playerIdx, serverTick, effTick, bits] per step,
+ * in the exact order the host executed them). Drafting depends on every racer's position, so a
+ * race can't be verified per player like a solo record; replaying everyone together reproduces
+ * the host's draft decisions bit-for-bit. Returns the finish server tick per racer (null = DNF).
+ */
+export function replayRace(level: Level, settings: Pick<MapSettings, 'airJumps' | 'dashes'>, players: number, log: ArrayLike<number>, draft: boolean): (number | null)[] {
+  const states: PlayerState[] = [];
+  for (let i = 0; i < players; i++) { const st = spawnState(level); st.airJumps = settings.airJumps; states.push(st); }
+  const fin: (number | null)[] = new Array(players).fill(null);
+  const useDraft = draft && players >= 2;
+  for (let k = 0; k + 3 < log.length; k += 4) {
+    const i = log[k], serverTick = log[k + 1], eff = log[k + 2], bits = log[k + 3] & INPUT_MASK;
+    if (!(i >= 0 && i < players)) return fin.map(() => null);
+    const s = states[i];
+    const was = s.finished;
+    const ev = step(level, s, bits, eff, settings.airJumps, settings.dashes ?? 0, useDraft ? raceDraftCtx(level, states, i) : undefined);
+    if ((ev & EV_FINISH) && !was && fin[i] === null) fin[i] = serverTick;
+  }
+  return fin;
+}
+
+/**
+ * Validate a reported race result against a step log: every finisher's time and the finish order
+ * must be exactly what the replay produces, and DNFs must not have finished.
+ */
+export function verifyRaceResult(level: Level, settings: Pick<MapSettings, 'airJumps' | 'dashes'>, ids: string[], log: ArrayLike<number>, draft: boolean, rows: Pick<RaceResultRow, 'userId' | 'finished' | 'ms' | 'rank'>[]): boolean {
+  const fin = replayRace(level, settings, ids.length, log, draft);
+  if (rows.length !== ids.length) return false;
+  for (const r of rows) {
+    const i = ids.indexOf(r.userId);
+    if (i < 0) return false;
+    const t = fin[i];
+    if (r.finished !== (t !== null)) return false;
+    if (t !== null && r.ms !== Math.round(t * TICK_MS)) return false;
+  }
+  // finishers are ranked 1..n by finish tick
+  const finRows = rows.filter((r) => r.finished).sort((a, b) => a.rank - b.rank);
+  for (let k = 0; k < finRows.length; k++) {
+    if (finRows[k].rank !== k + 1) return false;
+    if (k > 0 && fin[ids.indexOf(finRows[k].userId)]! < fin[ids.indexOf(finRows[k - 1].userId)]!) return false;
+  }
+  return true;
+}
+
 export class Race {
   readonly id = randomId('r-');
   readonly level: Level;
@@ -47,10 +102,15 @@ export class Race {
   readonly settings: MapSettings;
   readonly data: MapData;
   readonly startAt: number;
+  /** draft (slipstream) + catch-up on: multiplayer races only */
+  readonly draft: boolean;
+  /** step log [playerIdx, serverTick, effTick, bits] in execution order (see replayRace) */
+  readonly log: number[] = [];
   private readonly now: () => number;
+  private readonly states: PlayerState[] = [];
 
   constructor(mapId: string, mapName: string, settings: MapSettings, data: MapData,
-    members: { id: string; nickname: string; look: Look }[], now: () => number) {
+    members: { id: string; nickname: string; look: Look }[], now: () => number, opts: { draft?: boolean } = {}) {
     this.mapId = mapId;
     this.mapName = mapName;
     this.settings = settings;
@@ -68,7 +128,9 @@ export class Race {
       };
       this.players.set(m.id, p);
       this.order.push(p);
+      this.states.push(st);
     });
+    this.draft = opts.draft !== false && members.length >= 2;
   }
 
   tickNow(): number {
@@ -78,7 +140,7 @@ export class Race {
   startPayload(): RaceStartPayload {
     return {
       raceId: this.id, mapId: this.mapId, mapName: this.mapName, settings: this.settings, data: this.data,
-      startAt: this.startAt, serverNow: this.now(),
+      startAt: this.startAt, serverNow: this.now(), draft: this.draft,
       players: this.order.map((p) => ({ id: p.id, nickname: p.nickname, look: p.look })),
     };
   }
@@ -114,7 +176,9 @@ export class Race {
         p.lastSeq = seq;
         p.steps++;
         const wasFinished = p.state.finished;
-        const ev = step(this.level, p.state, bits, eff, this.settings.airJumps, dashes);
+        this.log.push(p.idx, serverTick, eff, bits);
+        const ctx = this.draft ? raceDraftCtx(this.level, this.states, p.idx) : undefined;
+        const ev = step(this.level, p.state, bits, eff, this.settings.airJumps, dashes, ctx);
         p.events |= ev;
         if (ev & (EV_JUMP | EV_AIRJUMP)) p.counters.jumps++;
         if (ev & EV_PAD) p.counters.pads++;

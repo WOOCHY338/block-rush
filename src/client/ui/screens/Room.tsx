@@ -157,6 +157,7 @@ export function RoomScreen() {
                 ? <span className="gold">방장 컴퓨터에 다시 연결하는 중...</span>
                 : <>{room.members.length}/{room.maxPlayers}명 · {isHost ? (allReady ? '모두 준비됐어요. 시작하세요!' : '모든 플레이어가 준비하면 시작할 수 있어요.') : '준비 버튼을 누르고 방장을 기다려요.'}</>}
               {isHost && <div className="small dim">내 컴퓨터가 이 방을 진행 중이에요(P2P). 게임 중에는 창을 닫지 마세요.</div>}
+              {!isHost && net.status.hint && conn === 'online' && <div className="small dim">{net.status.hint}</div>}
             </div>
             {isHost
               ? <Btn variant="primary" size="lg" icon="flag" disabled={!allReady || !net.isHost} onClick={() => call('room:start')} sfx="go">게임 시작</Btn>

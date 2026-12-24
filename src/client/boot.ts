@@ -13,6 +13,7 @@ export async function boot() {
   const prev = getState().backend;
   if (prev) await prev.flush().catch(() => undefined);
   const { backend, note } = await openBackend();
+  if ('onNotice' in backend) (backend as { onNotice: ((t: string) => void) | null }).onNotice = (t) => { toast(t, 'info'); void backend.me().then(setMe).catch(() => undefined); };
   net.disconnect();
   const authNote = backend.mode === 'online' ? note : null; // online + note = OAuth redirect error
   setState({ backend, serverNote: authNote ? null : note, room: null, chat: [], race: null, result: null, me: null });

@@ -36,6 +36,8 @@ export interface HostRoomOptions {
   /** room ended (closed, emptied or handed to another host) */
   onClosed?: (why: 'empty' | 'migrated' | 'closed') => void;
   now?: () => number;
+  /** draft (슬립스트림) + catch-up in races with 2+ players (default true) */
+  draft?: boolean;
   /** drive tick() with an internal setInterval (default true) */
   loop?: boolean;
   log?: (...a: unknown[]) => void;
@@ -496,7 +498,7 @@ export class HostRoom {
     if (this.closed || this.race) return { ok: false, error: '방이 닫혔어요.' };
     const cur = this.current;
     const racers = [...this.members.values()].filter((m) => m.peer).sort((a, b) => a.joinedAt - b.joinedAt);
-    this.race = new Race(cur.map.id, cur.map.name, cur.settings, cur.data, racers, this.now);
+    this.race = new Race(cur.map.id, cur.map.name, cur.settings, cur.data, racers, this.now, { draft: this.o.draft });
     this.lastResult = null;
     this.o.onRaceStart?.(cur.map.id, racers.length);
     this.broadcast('race:start', this.race.startPayload());

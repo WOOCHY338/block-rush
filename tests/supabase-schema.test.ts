@@ -14,6 +14,10 @@ const { PGlite } = await import('@electric-sql/pglite');
 const { pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm');
 type PGlite = InstanceType<typeof PGlite>;
 
+const { ITEMS, levelFromXp } = await import('../src/shared/cosmetics.ts');
+const { newProfile, buy, checkIn, applyRaceResult } = await import('../src/shared/profile.ts');
+const { encodeInputs } = await import('../src/shared/physics.ts');
+
 const SCHEMA = fs.readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 
 const STUBS = `
@@ -82,12 +86,13 @@ test('profiles: save_profile creates/updates own row, column privileges hide pri
   // anyone (even anon) reads the public columns
   const pub = await as(null, () => q<{ nickname: string; level: number }>(`select id, nickname, level, look, room, stats, hearts from profiles order by nickname`));
   assert.deepEqual(pub.map((r) => r.nickname), ['alpha', 'beta']);
-  assert.equal(pub[0].level, 3);
+  assert.equal(pub[0].level, 1, 'a claimed level is ignored: it comes from the stored xp');
   // ...but not the private blob / coins
   await fails(as(B, () => q(`select profile from profiles`)), /permission denied/);
   await fails(as(null, () => q(`select coins from profiles`)), /permission denied/);
   // RLS: cannot update someone else's row, cannot touch hearts directly
-  await as(B, () => q(`update profiles set nickname = 'hacked' where id = $1`, [A]));
+  await fails(as(B, () => q(`update profiles set nickname = 'hacked' where id = $1`, [A])), /permission denied/);
+  await fails(as(A, () => q(`update profiles set coins = 99999 where id = $1`, [A])), /permission denied/);
   assert.equal((await q<{ nickname: string }>(`select nickname from profiles where id = $1`, [A]))[0].nickname, 'alpha');
   await fails(as(A, () => q(`update profiles set hearts = 100 where id = $1`, [A])), /permission denied/);
   // anon cannot save
@@ -167,7 +172,7 @@ test('likes: toggle_like keeps maps.likes in sync, likes are private per user', 
   assert.deepEqual(l3[0].toggle_like, { liked: false, likes: 1 });
   const seen = await as(B, () => q(`select * from map_likes`));
   assert.equal(seen.length, 0, 'B sees only own likes (none now)');
-  await fails(as(B, () => q(`insert into map_likes (map_id, user_id) values ($1, $2)`, [M1, C])), /row-level security/);
+  await fails(as(B, () => q(`insert into map_likes (map_id, user_id) values ($1, $2)`, [M1, C])), /permission denied/);
   await fails(as(B, () => q(`select toggle_like($1)`, ['40000000-0000-4000-8000-000000000000'])), /not_found/);
   // unlisted maps can't be liked but stay readable by id
   await as(A, () => q(`update maps set is_public = false where id = $1`, [M1]));
@@ -178,22 +183,22 @@ test('likes: toggle_like keeps maps.likes in sync, likes are private per user', 
 
 test('records: submit_record keeps the best run, flags first clear of the day, updates map stats', async () => {
   type R = { submit_record: { personal_best: boolean; first_today: boolean } };
-  const r1 = await as(B, () => q<R>(`select submit_record($1, 9000, 'a1')`, [M1]));
+  const r1 = await as(B, () => q<R>(`select submit_record($1, 9000, '1fu')`, [M1]));
   assert.deepEqual(r1[0].submit_record, { personal_best: true, first_today: true });
-  const r2 = await as(B, () => q<R>(`select submit_record($1, 9500, 'a2')`, [M1]));
+  const r2 = await as(B, () => q<R>(`select submit_record($1, 9500, '2fu')`, [M1]));
   assert.deepEqual(r2[0].submit_record, { personal_best: false, first_today: false });
-  const r3 = await as(B, () => q<R>(`select submit_record($1, 8000, 'a3')`, [M1]));
+  const r3 = await as(B, () => q<R>(`select submit_record($1, 8000, '3fu')`, [M1]));
   assert.equal(r3[0].submit_record.personal_best, true);
-  await as(C, () => q(`select submit_record($1, 8500, 'c1')`, [M1]));
+  await as(C, () => q(`select submit_record($1, 8500, '4fu')`, [M1]));
   const board = await as(null, () => q<{ user_id: string; ms: number; inputs: string }>(`select user_id, ms, inputs from records where map_id = $1 order by ms limit 10`, [M1]));
-  assert.deepEqual(board.map((r) => [r.user_id, r.ms, r.inputs]), [[B, 8000, 'a3'], [C, 8500, 'c1']]);
+  assert.deepEqual(board.map((r) => [r.user_id, r.ms, r.inputs]), [[B, 8000, '3fu'], [C, 8500, '4fu']]);
   const m = (await q<{ clears: number; best_ms: number; clear_ms_total: string }>(`select clears, best_ms, clear_ms_total from maps where id = $1`, [M1]))[0];
   assert.equal(m.clears, 4);
   assert.equal(m.best_ms, 8000);
   assert.equal(Number(m.clear_ms_total), 9000 + 9500 + 8000 + 8500);
   // official maps get boards too; unknown ids and silly times are refused
-  await as(B, () => q(`select submit_record('off-first-dash', 12000, 'x1')`));
-  await fails(as(B, () => q(`select submit_record('nope', 12000, 'x1')`)), /not_found/);
+  await as(B, () => q(`select submit_record('off-first-dash', 12000, '1k0')`));
+  await fails(as(B, () => q(`select submit_record('nope', 12000, '1k0')`)), /not_found/);
   await fails(as(B, () => q(`select submit_record($1, 0, 'x')`, [M1])), /bad_record/);
   await fails(as(B, () => q(`insert into records (map_id, user_id, ms, inputs) values ('off-x', $1, 1, 'x')`, [B])), /permission denied/);
   // deleting the map removes its records
@@ -217,4 +222,114 @@ test('list queries use the partial indexes and ilike search works', async () => 
   assert.deepEqual(hits.map((h) => h.name), ['b']);
   const plan = await q<{ 'QUERY PLAN': string }>(`explain select id from maps where is_public order by hot desc limit 25`);
   assert.ok(plan.length > 0);
+});
+
+// ------------------------------------------------------------------------------- anti-cheat
+
+const H = '00000000-0000-4000-8000-0000000000f1'; // honest player
+const X = '00000000-0000-4000-8000-0000000000f2'; // cheater
+type Saved = { coins: number; xp: number; clamped: boolean };
+type P = ReturnType<typeof newProfile>;
+const save = async (uid: string, p: object) => (await as(uid, () => q<{ save_profile: Saved }>('select save_profile($1::jsonb, 1)', [JSON.stringify(p)])))[0].save_profile;
+const stored = async (uid: string) => (await as(uid, () => q<{ my_profile: { profile: P } }>('select my_profile()')))[0].my_profile.profile;
+const row = async (uid: string) => (await q<{ level: number; coins: number; xp: number; look: Record<string, string>; room: { items: unknown[] }; stats: Record<string, number> }>('select level, coins, xp, look, room, stats from profiles where id = $1', [uid]))[0];
+
+test('anti-cheat: SQL item list and level curve match the shared rules', async () => {
+  const items = await q<{ id: string; slot: string; price: number; special: boolean }>('select * from br_items order by id');
+  const want = ITEMS.map((i) => ({ id: i.id, slot: i.slot as string, price: i.price, special: !!i.special })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  assert.deepEqual([...items].sort((a, b) => (a.id < b.id ? -1 : 1)), want);
+  for (const xp of [0, 79, 80, 199, 200, 5000, 123456, 9000000]) {
+    assert.equal((await q<{ l: number }>('select br_level($1) as l', [xp]))[0].l, levelFromXp(xp).level, 'level for xp ' + xp);
+  }
+});
+
+test('anti-cheat: an honest player is never clamped', async () => {
+  await db.exec(`insert into auth.users (id) values ('${H}'), ('${X}')`);
+  const p = newProfile(H, 'honest', Date.now());
+  assert.equal((await save(H, p)).clamped, false);
+  assert.ok(checkIn(p, Date.now()).ok);
+  for (let i = 0; i < 20; i++) applyRaceResult(p, 1, true, 4, Date.now()); // 10th win grants the trophy
+  assert.ok(buy(p, 'h_cap').ok && buy(p, 'r_chair').ok && buy(p, 'r_chair').ok);
+  p.look.hat = 'h_cap';
+  p.room.items = [{ id: 'r_chair', x: 1, y: 2, flip: false }, { id: 'r_chair', x: 4, y: 2, flip: false }];
+  const r = await save(H, p);
+  assert.deepEqual(r, { coins: p.coins, xp: p.xp, clamped: false });
+  const s = await stored(H);
+  assert.deepEqual(s.owned, p.owned);
+  assert.deepEqual(s.stats, p.stats);
+  assert.deepEqual(s.attendance, p.attendance);
+  assert.deepEqual(s.look, p.look);
+  assert.deepEqual(s.room, p.room);
+  assert.equal((await row(H)).level, levelFromXp(p.xp).level);
+  // saving the same state again changes nothing
+  assert.deepEqual(await save(H, p), { coins: p.coins, xp: p.xp, clamped: false });
+});
+
+test('anti-cheat: edited coins, xp, level, stats and items do not stick', async () => {
+  const p = newProfile(X, 'cheater', Date.now());
+  p.coins = 5000000; p.xp = 9000000;
+  assert.deepEqual(await save(X, p), { coins: 100, xp: 0, clamped: true }, 'a new account always starts from zero');
+  // the daily ceiling holds however often the claim is repeated
+  for (let i = 0; i < 5; i++) await save(X, p);
+  let r = await row(X);
+  assert.equal(r.coins, 5100);
+  assert.equal(r.xp, 9000);
+  // unpaid items are refused as a whole
+  const s = await stored(X);
+  for (const it of ITEMS) if (it.price > 0) s.owned[it.id] = 5;
+  await fails(save(X, s), /economy_rejected/);
+  assert.equal((await stored(X)).owned.t_rainbow, undefined);
+  // special items need their condition, unknown ids vanish, other people's looks can't be worn
+  const s2 = await stored(X);
+  Object.assign(s2.owned, { h_crown: 1, r_cake: 1, r_trophy: 1, hax: 1 });
+  s2.look.hat = 'h_crown';
+  s2.room.items = [{ id: 'r_trophy', x: 0, y: 0, flip: false }];
+  s2.attendance = { last: '2099-01-01', streak: 500, total: 500 };
+  await save(X, s2);
+  const after = await stored(X);
+  for (const id of ['h_crown', 'r_cake', 'r_trophy', 'hax']) assert.equal(after.owned[id], undefined, id);
+  assert.equal(after.look.hat, 'h_none');
+  assert.deepEqual(after.room.items, []);
+  assert.equal(after.attendance.last, null);
+  // statistics move by a believable amount only
+  after.stats.wins = 99999; after.stats.races = 99999; after.stats.jumps = 1e9;
+  await save(X, after); await save(X, after);
+  r = await row(X);
+  assert.equal(r.stats.races, 250);
+  assert.ok(r.stats.wins <= 250 && r.stats.jumps <= 100000);
+  await fails(as(X, () => q('select * from profile_guard')), /permission denied/);
+  await fails(as(X, () => q('update br_items set price = 0')), /permission denied/);
+});
+
+test('anti-cheat: replays must cover the claimed time, cannot be copied, counters are capped', async () => {
+  const M = '60000000-0000-4000-8000-000000000001';
+  await as(H, () => q(insertMap, mapRow(M, 'cap')));
+  const replay = encodeInputs([...Array(300).fill(2), ...Array(40).fill(6), ...Array(260).fill(2)]);
+  assert.equal((await q<{ n: number }>('select br_replay_ticks($1) as n', [replay]))[0].n, 600);
+  await as(H, () => q('select submit_record($1, 10000, $2)', [M, replay]));
+  await fails(as(X, () => q('select submit_record($1, 10000, $2)', [M, replay])), /copied_record/);
+  await fails(as(X, () => q('select submit_record($1, 10000, $2)', [M, '2a'])), /bad_record/);
+  await fails(as(X, () => q('select submit_record($1, 1000, $2)', [M, 'drop table'])), /bad_record/);
+  for (let i = 0; i < 15; i++) await as(X, () => q('select submit_record($1, 10000, $2)', [M, '1' + (700).toString(36)]));
+  for (let i = 0; i < 10; i++) await as(X, () => q('select bump_plays($1, 8)', [M]));
+  const m = (await q<{ clears: number; plays: number }>('select clears, plays from maps where id = $1', [M]))[0];
+  assert.equal(m.clears, 11);
+  assert.equal(m.plays, 40);
+});
+
+test('anti-cheat: a ban removes records and blocks every write; players cannot call it', async () => {
+  const M = '60000000-0000-4000-8000-000000000001';
+  await as(X, () => q('select submit_record($1, 2000, $2)', [M, '1' + (130).toString(36)]));
+  assert.equal((await q<{ best_ms: number }>('select best_ms from maps where id = $1', [M]))[0].best_ms, 2000);
+  await fails(as(H, () => q('select br_ban($1)', [X])), /permission denied/);
+  await q('select br_ban($1)', [X]);
+  assert.equal((await q('select 1 from records where user_id = $1', [X])).length, 0);
+  assert.equal((await q<{ best_ms: number }>('select best_ms from maps where id = $1', [M]))[0].best_ms, 10000);
+  const s = await stored(X);
+  await fails(save(X, s), /banned/);
+  await fails(as(X, () => q('select submit_record($1, 9000, $2)', [M, '1fu'])), /banned/);
+  await fails(as(X, () => q('select toggle_like($1)', [M])), /banned/);
+  await fails(as(X, () => q(insertMap, mapRow('60000000-0000-4000-8000-000000000002', 'z'))), /banned/);
+  await q('select br_unban($1)', [X]);
+  await save(X, s);
 });

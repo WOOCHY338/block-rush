@@ -100,6 +100,8 @@ export interface RaceStartPayload {
   startAt: number; // server epoch ms of tick 0
   serverNow: number;
   players: { id: string; nickname: string; look: Look }[];
+  /** draft (슬립스트림) + catch-up active (multiplayer races; absent = off) */
+  draft?: boolean;
 }
 
 /** Per-player snapshot tuple: [idIndex, x, y, vx, vy, flags, lastSeq, events] */

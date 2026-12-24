@@ -96,7 +96,9 @@ export function getSupabase(): SupabaseClient | null {
   if (authErr === undefined) authErr = takeAuthRedirectError() ?? null;
   client = createClient(c.url, c.anonKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce', storageKey: 'br.sb.auth' },
-    realtime: { params: { eventsPerSecond: 20 } },
+    // worker: heartbeats from a Web Worker, so a host whose tab is in the background (throttled
+    // timers) does not drop off Realtime and vanish from the room list / stop answering joins
+    realtime: { params: { eventsPerSecond: 20 }, worker: true },
   });
   clientKey = key;
   return client;

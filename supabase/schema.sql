@@ -11,9 +11,11 @@
 --
 -- Requirements: Authentication > Sign In / Providers > "Allow anonymous sign-ins" = ON.
 --
--- Economy note: coins / xp / items are CLIENT-AUTHORITATIVE. The browser applies the
--- shared rules (src/shared/profile.ts) and saves the result via save_profile(). The DB
--- only enforces sanity limits (non-negative coins, sizes). Good enough for a casual game.
+-- Anti-cheat note: the browser applies the shared rules (src/shared/profile.ts), but
+-- save_profile() compares every save with the stored row: items must be paid for, daily
+-- earnings are capped, attendance follows the server's clock, level comes from xp. Tables
+-- are never writable directly. See supabase/ANTICHEAT.md. Owner tools (SQL Editor only):
+--   select public.br_ban('<user id>');   select public.br_unban('<user id>');
 -- =====================================================================================
 
 -- trigram search is optional; skip quietly where the extension is unavailable
@@ -63,20 +65,15 @@ create unique index if not exists profiles_nickname_key on public.profiles (lowe
 alter table public.profiles enable row level security;
 drop policy if exists profiles_read on public.profiles;
 create policy profiles_read on public.profiles for select using (true);
+-- no insert/update policies: every write goes through save_profile()
 drop policy if exists profiles_insert_own on public.profiles;
-create policy profiles_insert_own on public.profiles for insert with check (id = auth.uid());
 drop policy if exists profiles_update_own on public.profiles;
-create policy profiles_update_own on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
 
 -- column level privileges: everybody reads the public columns, nobody reads `profile`/`coins`
 -- directly (owner uses my_profile()), and hearts can only change through send_heart().
 revoke all on public.profiles from anon, authenticated;
 grant select (id, nickname, level, xp, hearts, look, room, stats, created_at, updated_at)
   on public.profiles to anon, authenticated;
-grant insert (id, nickname, level, xp, coins, look, room, stats, profile)
-  on public.profiles to authenticated;
-grant update (nickname, level, xp, coins, look, room, stats, profile, updated_at)
-  on public.profiles to authenticated;
 
 -- the owner's full profile (+ authoritative heart count)
 create or replace function public.my_profile() returns jsonb
@@ -86,26 +83,273 @@ language sql stable security definer set search_path = public as $$
   from public.profiles p where p.id = auth.uid()
 $$;
 
--- create or overwrite the caller's profile in ONE request (clients debounce calls to this)
-create or replace function public.save_profile(p jsonb, lvl int) returns timestamptz
+-- ---------------------------------------------------------------- anti-cheat bookkeeping
+-- item catalogue: must match ITEMS in src/shared/cosmetics.ts (checked by tests/supabase-schema.test.ts)
+create table if not exists public.br_items (
+  id text primary key, slot text not null, price int not null, special boolean not null
+);
+insert into public.br_items (id, slot, price, special) values
+  ('c_sky', 'color', 0, false),
+  ('c_lemon', 'color', 0, false),
+  ('c_mint', 'color', 0, false),
+  ('c_coral', 'color', 0, false),
+  ('c_grape', 'color', 120, false),
+  ('c_orange', 'color', 120, false),
+  ('c_snow', 'color', 150, false),
+  ('c_coal', 'color', 150, false),
+  ('c_pink', 'color', 200, false),
+  ('c_lime', 'color', 200, false),
+  ('c_navy', 'color', 260, false),
+  ('c_gold', 'color', 800, false),
+  ('h_none', 'hat', 0, false),
+  ('h_cap', 'hat', 150, false),
+  ('h_beanie', 'hat', 150, false),
+  ('h_band', 'hat', 100, false),
+  ('h_party', 'hat', 220, false),
+  ('h_cat', 'hat', 300, false),
+  ('h_bunny', 'hat', 300, false),
+  ('h_helmet', 'hat', 450, false),
+  ('h_tophat', 'hat', 500, false),
+  ('h_wizard', 'hat', 650, false),
+  ('h_horns', 'hat', 650, false),
+  ('h_halo', 'hat', 1200, false),
+  ('h_crown', 'hat', 0, true),
+  ('f_none', 'face', 0, false),
+  ('f_blush', 'face', 80, false),
+  ('f_glasses', 'face', 160, false),
+  ('f_band', 'face', 120, false),
+  ('f_shades', 'face', 300, false),
+  ('f_mask', 'face', 380, false),
+  ('f_mustache', 'face', 260, false),
+  ('f_visor', 'face', 900, false),
+  ('f_star', 'face', 0, true),
+  ('t_none', 'trail', 0, false),
+  ('t_spark', 'trail', 350, false),
+  ('t_leaf', 'trail', 350, false),
+  ('t_bubble', 'trail', 450, false),
+  ('t_flame', 'trail', 700, false),
+  ('t_rainbow', 'trail', 1500, false),
+  ('w_plain', 'wallpaper', 0, false),
+  ('w_stripe', 'wallpaper', 120, false),
+  ('w_brick', 'wallpaper', 200, false),
+  ('w_wood', 'wallpaper', 200, false),
+  ('w_star', 'wallpaper', 450, false),
+  ('w_check', 'wallpaper', 300, false),
+  ('fl_wood', 'floor', 0, false),
+  ('fl_tile', 'floor', 150, false),
+  ('fl_carpet', 'floor', 220, false),
+  ('fl_grass', 'floor', 300, false),
+  ('fl_neon', 'floor', 500, false),
+  ('r_bed', 'furniture', 200, false),
+  ('r_desk', 'furniture', 150, false),
+  ('r_chair', 'furniture', 60, false),
+  ('r_plant', 'furniture', 80, false),
+  ('r_lamp', 'furniture', 90, false),
+  ('r_shelf', 'furniture', 220, false),
+  ('r_sofa', 'furniture', 280, false),
+  ('r_tv', 'furniture', 350, false),
+  ('r_arcade', 'furniture', 600, false),
+  ('r_tank', 'furniture', 420, false),
+  ('r_rug', 'furniture', 120, false),
+  ('r_window', 'furniture', 100, false),
+  ('r_poster', 'furniture', 90, false),
+  ('r_clock', 'furniture', 110, false),
+  ('r_shelfw', 'furniture', 130, false),
+  ('r_trophy', 'furniture', 0, true),
+  ('r_cake', 'furniture', 0, true)
+on conflict (id) do update set slot = excluded.slot, price = excluded.price, special = excluded.special;
+alter table public.br_items enable row level security;
+revoke all on public.br_items from anon, authenticated;
+
+-- what each player earned today (server clock), and the ban flag
+create table if not exists public.profile_guard (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  day     date not null default public.br_today(),
+  coins   int not null default 0,
+  xp      int not null default 0,
+  races   int not null default 0,
+  solo    int not null default 0,
+  jumps   int not null default 0,
+  clamped int not null default 0,        -- how often a save claimed more than allowed
+  banned  boolean not null default false
+);
+alter table public.profile_guard enable row level security;
+revoke all on public.profile_guard from anon, authenticated;
+
+create or replace function public.br_check_ban(p_uid uuid) returns void
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.profile_guard where user_id = p_uid and banned) then
+    raise exception 'banned' using errcode = 'P0001';
+  end if;
+end $$;
+
+-- lenient integer read: anything that is not a number counts as 0
+create or replace function public.br_int(j jsonb, k text) returns int
+language sql immutable set search_path = public as $$
+  select case when jsonb_typeof(j->k) = 'number'
+    then greatest(-2000000000, least(2000000000, trunc((j->>k)::numeric)))::int else 0 end
+$$;
+
+-- same curve as levelFromXp() in src/shared/cosmetics.ts
+create or replace function public.br_level(p_xp int) returns int
+language plpgsql immutable set search_path = public as $$
+declare l int := 1; rest int := greatest(0, p_xp);
+begin
+  while l < 99 and rest >= 80 + (l - 1) * 40 loop
+    rest := rest - (80 + (l - 1) * 40);
+    l := l + 1;
+  end loop;
+  return l;
+end $$;
+
+-- Create or update the caller's profile in ONE request (clients debounce calls to this).
+-- The caller's numbers are a claim, checked against the stored row. Returns what was stored.
+drop function if exists public.save_profile(jsonb, int);
+create function public.save_profile(p jsonb, lvl int) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
-  uid  uuid := auth.uid();
-  nick text := btrim(coalesce(p->>'nickname', ''));
-  body jsonb := p - 'roomHearts' - 'id';
+  -- daily ceilings: far above a long real session, far below what a script would claim
+  cap_coins constant int := 5000;
+  cap_xp    constant int := 9000;
+  cap_races constant int := 250;
+  cap_solo  constant int := 500;
+  cap_jumps constant int := 100000;
+  uid    uuid := auth.uid();
+  today  date := public.br_today();
+  nick   text := btrim(coalesce(p->>'nickname', ''));
+  old    public.profiles%rowtype;
+  g      public.profile_guard%rowtype;
+  fresh  boolean;
+  op     jsonb;                      -- stored profile object
+  it     record;
+  owned  jsonb := '{}'::jsonb;
+  oldc   int; newc int; cnt int;
+  spent  int := 0;
+  old_coins int; old_xp int;
+  want   int; got int;
+  f_coins int; f_xp int;
+  att    jsonb; ol text; nl text; streak int;
+  os     jsonb; ns jsonb; st jsonb;
+  d_races int; d_solo int; d_jumps int;
+  look   jsonb; room jsonb;
+  clamped boolean := false;
 begin
   if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
   if jsonb_typeof(p) is distinct from 'object' then raise exception 'bad_profile' using errcode = '22023'; end if;
+  if octet_length(p::text) > 40000 then raise exception 'profiles_size_chk' using errcode = '23514'; end if;
+  perform public.br_check_ban(uid);
+  -- one save at a time per player, including the very first one
+  perform pg_advisory_xact_lock(hashtextextended(uid::text, 0));
+
+  select * into old from public.profiles where id = uid for update;
+  fresh := not found;
+  op := coalesce(old.profile, '{}'::jsonb);
+  old_coins := case when fresh then 100 else old.coins end;
+  old_xp := case when fresh then 0 else old.xp end;
+  select * into g from public.profile_guard where user_id = uid;
+  if not found or g.day <> today then
+    g.day := today; g.coins := 0; g.xp := 0; g.races := 0; g.solo := 0; g.jumps := 0;
+  end if;
+  g.clamped := coalesce(g.clamped, 0);
+
+  -- attendance: one step per server day (yesterday is accepted for a save sent around midnight)
+  att := coalesce(op->'attendance', '{"last": null, "streak": 0, "total": 0}'::jsonb);
+  ol := att->>'last';
+  nl := p->'attendance'->>'last';
+  if nl is not null and nl is distinct from ol
+     and nl in (today::text, (today - 1)::text) and (ol is null or nl > ol) then
+    streak := case when ol = (nl::date - 1)::text then public.br_int(att, 'streak') + 1 else 1 end;
+    att := jsonb_build_object('last', nl, 'streak', streak, 'total', public.br_int(att, 'total') + 1);
+  end if;
+
+  -- play statistics only go up, by a believable amount per day
+  os := coalesce(old.stats, '{}'::jsonb);
+  ns := case when jsonb_typeof(p->'stats') = 'object' then p->'stats' else '{}'::jsonb end;
+  d_races := greatest(0, least(public.br_int(ns, 'races') - public.br_int(os, 'races'), cap_races - g.races));
+  d_solo  := greatest(0, least(public.br_int(ns, 'soloClears') - public.br_int(os, 'soloClears'), cap_solo - g.solo));
+  d_jumps := greatest(0, least(public.br_int(ns, 'jumps') - public.br_int(os, 'jumps'), cap_jumps - g.jumps));
+  st := jsonb_build_object(
+    'races',         public.br_int(os, 'races') + d_races,
+    'finishes',      public.br_int(os, 'finishes') + greatest(0, least(public.br_int(ns, 'finishes') - public.br_int(os, 'finishes'), d_races)),
+    'podiums',       public.br_int(os, 'podiums') + greatest(0, least(public.br_int(ns, 'podiums') - public.br_int(os, 'podiums'), d_races)),
+    'wins',          public.br_int(os, 'wins') + greatest(0, least(public.br_int(ns, 'wins') - public.br_int(os, 'wins'), d_races)),
+    'soloClears',    public.br_int(os, 'soloClears') + d_solo,
+    'jumps',         public.br_int(os, 'jumps') + d_jumps,
+    'mapsPublished', public.br_int(os, 'mapsPublished') + greatest(0, least(public.br_int(ns, 'mapsPublished') - public.br_int(os, 'mapsPublished'), 30)));
+
+  -- items: new ones must be paid for (or their condition met); unknown ids are dropped
+  for it in select * from public.br_items loop
+    oldc := public.br_int(op->'owned', it.id);
+    newc := public.br_int(p->'owned', it.id);
+    if it.special then
+      cnt := case when oldc > 0 then 1
+                  when newc > 0 and case it.id
+                    when 'r_cake'   then public.br_int(att, 'streak') >= 3
+                    when 'h_crown'  then public.br_int(att, 'streak') >= 7
+                    when 'r_trophy' then public.br_int(st, 'wins') >= 10
+                    when 'f_star'   then p->'missions'->'claimed' ? 'all'
+                    else false end then 1
+                  else 0 end;
+    elsif it.price = 0 then
+      cnt := 1;
+    else
+      cnt := greatest(oldc, least(newc, case when it.slot = 'furniture' then 5 else 1 end));
+      spent := spent + it.price * (cnt - oldc);
+    end if;
+    if cnt > 0 then owned := owned || jsonb_build_object(it.id, cnt); end if;
+  end loop;
+
+  -- coins: stored + earned today (capped) - spent
+  want := public.br_int(p, 'coins') - old_coins + spent;
+  got := case when want <= 0 then want when fresh then 0 else greatest(0, least(want, cap_coins - g.coins)) end;
+  if got < want then clamped := true; end if;
+  f_coins := old_coins - spent + got;
+  if f_coins < 0 and public.br_int(p, 'coins') >= 0 then
+    raise exception 'economy_rejected' using errcode = 'P0001';
+  end if;
+  g.coins := g.coins + greatest(0, got);
+  -- xp never goes down
+  want := greatest(0, public.br_int(p, 'xp') - old_xp);
+  got := case when fresh then 0 else greatest(0, least(want, cap_xp - g.xp)) end;
+  if got < want then clamped := true; end if;
+  f_xp := old_xp + got;
+  g.xp := g.xp + got;
+  g.races := g.races + d_races; g.solo := g.solo + d_solo; g.jumps := g.jumps + d_jumps;
+  if clamped then g.clamped := g.clamped + 1; end if;
+
+  -- what others see: only things the player owns
+  select jsonb_object_agg(x.slot, coalesce(
+           (select i.id from public.br_items i where i.slot = x.slot and i.id = p->'look'->>x.slot and public.br_int(owned, i.id) > 0), x.def))
+    into look
+    from (values ('color', 'c_sky'), ('hat', 'h_none'), ('face', 'f_none'), ('trail', 't_none')) as x(slot, def);
+  select jsonb_object_agg(x.slot, coalesce(
+           (select i.id from public.br_items i where i.slot = x.slot and i.id = p->'room'->>x.slot and public.br_int(owned, i.id) > 0), x.def))
+    into room
+    from (values ('wallpaper', 'w_plain'), ('floor', 'fl_wood')) as x(slot, def);
+  room := room || jsonb_build_object('items', coalesce((
+    select jsonb_agg(z.e order by z.ord) from (
+      select e, ord, e->>'id' as iid, row_number() over (partition by e->>'id' order by ord) as rn
+      from jsonb_array_elements(case when jsonb_typeof(p->'room'->'items') = 'array' then p->'room'->'items' else '[]'::jsonb end)
+           with ordinality as a(e, ord)
+      where jsonb_typeof(e) = 'object'
+    ) z join public.br_items i on i.id = z.iid and i.slot = 'furniture'
+    where z.rn <= public.br_int(owned, z.iid) and z.ord <= 40), '[]'::jsonb));
+
   insert into public.profiles as t (id, nickname, level, xp, coins, look, room, stats, profile, updated_at)
-  values (uid, nick, greatest(1, least(999, coalesce(lvl, 1))),
-          greatest(0, coalesce((p->>'xp')::int, 0)), coalesce((p->>'coins')::int, 0),
-          coalesce(p->'look', '{}'::jsonb), coalesce(p->'room', '{}'::jsonb), coalesce(p->'stats', '{}'::jsonb),
-          body, now())
+  values (uid, nick, public.br_level(f_xp), f_xp, f_coins, look, room, st,
+          (p - 'roomHearts' - 'id') || jsonb_build_object('coins', f_coins, 'xp', f_xp, 'owned', owned,
+             'attendance', att, 'stats', st, 'look', look, 'room', room),
+          now())
   on conflict (id) do update set
     nickname = excluded.nickname, level = excluded.level, xp = excluded.xp, coins = excluded.coins,
     look = excluded.look, room = excluded.room, stats = excluded.stats, profile = excluded.profile,
     updated_at = now();
-  return now();
+  insert into public.profile_guard (user_id, day, coins, xp, races, solo, jumps, clamped)
+  values (uid, g.day, g.coins, g.xp, g.races, g.solo, g.jumps, g.clamped)
+  on conflict (user_id) do update set day = excluded.day, coins = excluded.coins, xp = excluded.xp,
+    races = excluded.races, solo = excluded.solo, jumps = excluded.jumps, clamped = excluded.clamped;
+  return jsonb_build_object('coins', f_coins, 'xp', f_xp, 'clamped', clamped);
 end $$;
 
 -- =====================================================================================
@@ -198,6 +442,7 @@ create or replace function public.maps_before_write() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'INSERT' then
+    perform public.br_check_ban(new.author_id);
     if (select count(*) from public.maps where author_id = new.author_id) >= 30 then
       raise exception 'map_limit' using errcode = 'P0001', hint = 'max 30 published maps per user';
     end if;
@@ -206,6 +451,7 @@ begin
     new.plays := 0; new.likes := 0; new.clears := 0; new.clear_ms_total := 0; new.best_ms := null;
     new.created_at := now(); new.published_at := now(); new.updated_at := now();
   else
+    if new.is_public and not old.is_public then perform public.br_check_ban(old.author_id); end if;
     new.id := old.id; new.author_id := old.author_id; new.created_at := old.created_at; new.published_at := old.published_at;
     if (new.data, new.name, new.description, new.difficulty, new.theme, new.bgm, new.air_jumps, new.dashes, new.w, new.h, new.mini)
        is distinct from
@@ -268,12 +514,11 @@ create index if not exists map_likes_user_idx on public.map_likes (user_id);
 alter table public.map_likes enable row level security;
 drop policy if exists map_likes_read_own on public.map_likes;
 create policy map_likes_read_own on public.map_likes for select using (user_id = auth.uid());
+-- writes only through toggle_like()
 drop policy if exists map_likes_insert_own on public.map_likes;
-create policy map_likes_insert_own on public.map_likes for insert with check (user_id = auth.uid());
 drop policy if exists map_likes_delete_own on public.map_likes;
-create policy map_likes_delete_own on public.map_likes for delete using (user_id = auth.uid());
 revoke all on public.map_likes from anon, authenticated;
-grant select, insert, delete on public.map_likes to authenticated;
+grant select on public.map_likes to authenticated;
 
 create or replace function public.map_likes_count() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -294,6 +539,7 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); n int; c int;
 begin
   if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  perform public.br_check_ban(uid);
   if not exists (select 1 from public.maps where id = p_map and is_public) then raise exception 'not_found' using errcode = 'P0002'; end if;
   delete from public.map_likes where map_id = p_map and user_id = uid;
   get diagnostics n = row_count;
@@ -307,10 +553,34 @@ end $$;
 -- =====================================================================================
 -- plays
 -- =====================================================================================
-create or replace function public.bump_plays(p_map uuid, p_n int default 1) returns void
-language sql security definer set search_path = public as $$
-  update public.maps set plays = plays + greatest(1, least(8, coalesce(p_n, 1))) where id = p_map
-$$;
+-- per player, map and (Korean) day: how many plays / clears were already counted
+create table if not exists public.play_log (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  map_id  uuid not null references public.maps(id) on delete cascade,
+  day     date not null default public.br_today(),
+  plays   int not null default 0,
+  clears  int not null default 0,
+  primary key (user_id, map_id, day)
+);
+alter table public.play_log enable row level security;
+revoke all on public.play_log from anon, authenticated;
+
+drop function if exists public.bump_plays(uuid, int);
+create function public.bump_plays(p_map uuid, p_n int default 1) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); n int := greatest(1, least(8, coalesce(p_n, 1))); had int;
+begin
+  if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  if not exists (select 1 from public.maps where id = p_map) then return; end if;
+  insert into public.play_log (user_id, map_id, day) values (uid, p_map, public.br_today()) on conflict do nothing;
+  select plays into had from public.play_log
+    where user_id = uid and map_id = p_map and day = public.br_today() for update;
+  n := least(n, 40 - had);           -- one account adds at most 40 plays per map and day
+  if n <= 0 then return; end if;
+  update public.play_log set plays = plays + n where user_id = uid and map_id = p_map and day = public.br_today();
+  update public.maps set plays = plays + n where id = p_map;
+  delete from public.play_log where user_id = uid and day < public.br_today() - 1;
+end $$;
 
 -- =====================================================================================
 -- records: best solo time per (map, user), with the input replay so viewers can re-verify
@@ -336,17 +606,42 @@ create policy records_read on public.records for select using (true);
 revoke all on public.records from anon, authenticated;
 grant select on public.records to anon, authenticated;
 
+-- number of 60 Hz ticks in a replay ("<input><count base36>" joined by "."), or -1 when malformed
+create or replace function public.br_replay_ticks(p_inputs text) returns int
+language plpgsql immutable set search_path = public as $$
+declare total bigint := 0; part text; n bigint; i int;
+begin
+  if p_inputs is null or p_inputs !~ '^[0-9a-f][0-9a-z]{1,4}(\.[0-9a-f][0-9a-z]{1,4})*$' then return -1; end if;
+  foreach part in array string_to_array(p_inputs, '.') loop
+    n := 0;
+    for i in 2..length(part) loop
+      n := n * 36 + strpos('0123456789abcdefghijklmnopqrstuvwxyz', substr(part, i, 1)) - 1;
+    end loop;
+    total := total + n;
+  end loop;
+  return least(total, 2000000000)::int;
+end $$;
+
 create or replace function public.submit_record(p_map text, p_ms int, p_inputs text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
   today date := public.br_today();
   prev public.records%rowtype;
-  pb boolean; is_first boolean; is_user_map boolean;
+  pb boolean; is_first boolean; is_user_map boolean; counted int;
 begin
   if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  perform public.br_check_ban(uid);
   if p_ms is null or p_ms <= 0 or p_ms >= 3600000 or p_inputs is null or octet_length(p_inputs) > 40000 then
     raise exception 'bad_record' using errcode = '22023';
+  end if;
+  -- the replay has to be long enough for the claimed time (viewers re-simulate it in full)
+  if public.br_replay_ticks(p_inputs) < floor(p_ms * 60 / 1000.0) - 1 then
+    raise exception 'bad_record' using errcode = '22023';
+  end if;
+  -- somebody else's replay cannot be handed in again
+  if exists (select 1 from public.records where map_id = p_map and user_id <> uid and md5(inputs) = md5(p_inputs) and inputs = p_inputs) then
+    raise exception 'copied_record' using errcode = 'P0001';
   end if;
   is_user_map := p_map ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
   if is_user_map then
@@ -368,6 +663,13 @@ begin
     where map_id = p_map and user_id = uid;
   end if;
   if is_user_map then
+    -- clears feed the ranking: count at most 10 per player, map and day
+    insert into public.play_log (user_id, map_id, day) values (uid, p_map::uuid, today) on conflict do nothing;
+    update public.play_log set clears = clears + 1
+      where user_id = uid and map_id = p_map::uuid and day = today and clears < 10;
+    get diagnostics counted = row_count;
+  end if;
+  if is_user_map and (counted > 0 or pb) then
     update public.maps set clears = clears + 1, clear_ms_total = clear_ms_total + p_ms,
       best_ms = least(coalesce(best_ms, p_ms), p_ms)
     where id = p_map::uuid;
@@ -400,6 +702,25 @@ language sql stable set search_path = public as $$
 $$;
 
 -- =====================================================================================
+-- owner tools: run from the SQL Editor only (no API role may call them)
+-- =====================================================================================
+create or replace function public.br_ban(p_uid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare touched uuid[];
+begin
+  insert into public.profile_guard (user_id, banned) values (p_uid, true)
+    on conflict (user_id) do update set banned = true;
+  select array_agg(m.id) into touched from public.maps m join public.records r on r.map_id = m.id::text where r.user_id = p_uid;
+  delete from public.records where user_id = p_uid;
+  update public.maps m set best_ms = (select min(r.ms) from public.records r where r.map_id = m.id::text) where m.id = any(touched);
+  update public.maps set is_public = false where author_id = p_uid;
+end $$;
+create or replace function public.br_unban(p_uid uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.profile_guard set banned = false where user_id = p_uid
+$$;
+
+-- =====================================================================================
 -- function privileges
 -- =====================================================================================
 revoke execute on function public.my_profile() from public, anon;
@@ -420,3 +741,9 @@ revoke execute on function public.maps_before_write() from public, anon, authent
 revoke execute on function public.profiles_after_rename() from public, anon, authenticated;
 revoke execute on function public.map_likes_count() from public, anon, authenticated;
 revoke execute on function public.maps_after_delete() from public, anon, authenticated;
+revoke execute on function public.br_ban(uuid) from public, anon, authenticated;
+revoke execute on function public.br_unban(uuid) from public, anon, authenticated;
+revoke execute on function public.br_check_ban(uuid) from public, anon, authenticated;
+revoke execute on function public.br_replay_ticks(text) from public, anon, authenticated;
+revoke execute on function public.br_int(jsonb, text) from public, anon, authenticated;
+revoke execute on function public.br_level(int) from public, anon, authenticated;

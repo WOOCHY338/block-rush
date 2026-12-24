@@ -9,7 +9,8 @@ import type {
 } from '../../shared/protocol.ts';
 import { MAX_ROOM_PLAYERS } from '../../shared/protocol.ts';
 import { SupabaseSignaling, LocalSignaling, type Signaling, type RoomSignal, type SignalMsg } from './signaling.ts';
-import { PeerLink, P2PError, dialHost, acceptOffer, startTicker, hasTurn } from './p2p.ts';
+import { type Link, P2PError, dialHost, acceptOffer, startTicker, hasTurn } from './p2p.ts';
+import { RelayPump, relayDial } from './relay.ts';
 import { getSupabase } from './supabase.ts';
 
 export type ConnState = 'offline' | 'connecting' | 'online' | 'reconnecting';
@@ -43,6 +44,12 @@ function wantLocal(): boolean {
   } catch { return false; }
 }
 
+/** localStorage br.relay = '1': skip WebRTC and always use the relay (testing / very strict networks) */
+function forceRelay(): boolean {
+  try { return localStorage.getItem('br.relay') === '1'; } catch { return false; }
+}
+
+const RELAY_HINT = 'P2P 직접 연결이 막혀 있어 중계 서버를 거쳐 연결했어요. 조금 늦게 반응할 수 있어요.';
 const P2P_BLOCKED = '학교·회사 네트워크나 일부 모바일 데이터에서는 P2P 연결이 막힐 수 있어요. 다른 네트워크를 쓰거나 TURN 서버를 설정해 보세요.';
 
 function describe(e: unknown): { error: string; hint: string | null } {
@@ -60,7 +67,11 @@ function describe(e: unknown): { error: string; hint: string | null } {
 interface HostSide {
   room: HostRoom;
   sig: RoomSignal;
-  links: Map<string, PeerLink>;
+  links: Map<string, Link>;
+  /** relay fallback for members without a direct WebRTC path (created on first use) */
+  relay: RelayPump | null;
+  /** latest connection attempt per member peer id (a stale WebRTC accept must not replace a newer link) */
+  attempt: Map<string, number>;
   stopTicker: () => void;
   publishTimer: ReturnType<typeof setTimeout> | null;
   lastPublish: number;
@@ -88,7 +99,7 @@ class Net {
   private samples: { off: number; rtt: number }[] = [];
   private syncTimer: ReturnType<typeof setInterval> | null = null;
 
-  private link: PeerLink | null = null; // member → host
+  private link: Link | null = null; // member → host (WebRTC or relay)
   private roomSig: RoomSignal | null = null; // member's signaling channel
   private host: HostSide | null = null;
   private password = '';
@@ -289,7 +300,7 @@ class Net {
     }
     if (gen !== this.gen) { room.close(); roomSig.close(); return { ok: false, error: '취소되었어요.', roomId: '' }; }
     const h: HostSide = {
-      room, sig: roomSig, links: new Map(), stopTicker: startTicker(() => room.tick(), 5),
+      room, sig: roomSig, links: new Map(), relay: null, attempt: new Map(), stopTicker: startTicker(() => room.tick(), 5),
       publishTimer: null, lastPublish: 0, pending: null,
     };
     this.host = h;
@@ -309,19 +320,31 @@ class Net {
 
   private onHostSignal(m: SignalMsg) {
     const h = this.host;
-    if (!h || m.kind !== 'offer') return;
+    if (!h) return;
+    if (m.kind === 'rd' || m.kind === 'rbye') { h.relay?.receive(m); return; }
+    if (m.kind !== 'offer' && m.kind !== 'relay') return;
+    const n = (h.attempt.get(m.from) ?? 0) + 1;
+    h.attempt.set(m.from, n);
     const old = h.links.get(m.from);
     if (old) { h.links.delete(m.from); old.close('re-offer'); }
-    acceptOffer(h.sig, m).then((link) => {
-      if (this.host !== h || h.room.closed) { link.close('closed'); return; }
+    const install = (link: Link) => {
+      if (this.host !== h || h.room.closed || h.attempt.get(m.from) !== n) { link.onClose = () => undefined; link.close('closed'); return; }
       h.links.set(m.from, link);
       link.onClose = () => {
         if (h.links.get(m.from) === link) h.links.delete(m.from);
         h.room.disconnect(m.from);
       };
       h.room.connect(m.from);
-      link.onPacket = (p) => h.room.message(m.from, p); // flushes packets that arrived during waitOpen()
-    }).catch((e) => console.warn('[p2p] accept failed', e));
+      link.onPacket = (p) => h.room.message(m.from, p); // flushes packets that arrived early
+    };
+    if (m.kind === 'relay') {
+      // the member could not reach us over WebRTC: talk through the Supabase channel instead
+      if (!h.relay) h.relay = new RelayPump(h.sig, true);
+      install(h.relay.add(m.from));
+      h.sig.send(m.from, 'relay-ok', {});
+      return;
+    }
+    acceptOffer(h.sig, m).then(install).catch((e) => console.warn('[p2p] accept failed', e));
   }
 
   private roomHooks() {
@@ -393,7 +416,17 @@ class Net {
       try {
         let onSig: (m: SignalMsg) => void = () => undefined;
         roomSig = await sig.openRoom(roomId, false, (m) => onSig(m));
-        const link = await dialHost(roomSig, (fn) => { onSig = fn; });
+        let link: Link;
+        try {
+          if (forceRelay()) throw new P2PError('ice-failed', 'relay forced (br.relay=1)');
+          link = await dialHost(roomSig, (fn) => { onSig = fn; }, { openTimeoutMs: 9000 });
+        } catch (e) {
+          // the host answered but no direct path exists (strict NAT, no TURN): fall back to the relay.
+          // ('closed' = refused by the host, 'signal-timeout' = host is gone: no point in relaying)
+          if (!(e instanceof P2PError) || (e.code !== 'ice-failed' && e.code !== 'timeout') || gen !== this.gen) throw e;
+          console.warn('[p2p] direct connection failed (' + e.message + '), using relay');
+          link = await relayDial(roomSig, (fn) => { onSig = fn; });
+        }
         if (gen !== this.gen) { link.close(); roomSig.close(); return { ok: false, error: '취소되었어요.', roomId }; }
         this.link = link;
         this.roomSig = roomSig;
@@ -407,7 +440,7 @@ class Net {
           return { ...r, roomId };
         }
         this.set('online');
-        this.setStatus({ phase: 'connected', error: null, hint: null });
+        this.setStatus({ phase: 'connected', error: null, hint: link.relayed ? RELAY_HINT : null });
         this.startSync();
         return { ok: true, roomId };
       } catch (e) {
@@ -505,7 +538,7 @@ class Net {
     }
   }
 
-  private async onLinkLost(link: PeerLink, why: string) {
+  private async onLinkLost(link: Link, why: string) {
     if (this.link !== link || this.leaving) return;
     const roomId = this.roomId;
     const racing = this.inRace;
