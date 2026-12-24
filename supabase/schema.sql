@@ -75,11 +75,28 @@ revoke all on public.profiles from anon, authenticated;
 grant select (id, nickname, level, xp, hearts, look, room, stats, created_at, updated_at)
   on public.profiles to anon, authenticated;
 
+-- ---------------------------------------------------------------- game owner (admin) accounts
+-- An account becomes admin by presenting the owner's secret key (kept only in the owner's browser).
+-- Only the key's SHA-256 is stored here; keys are added from the SQL Editor (see ANTICHEAT.md).
+create table if not exists public.br_admin_keys (
+  key_hash text primary key check (key_hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz not null default now()
+);
+create table if not exists public.br_admins (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.br_admin_keys enable row level security;
+alter table public.br_admins enable row level security;
+revoke all on public.br_admin_keys from anon, authenticated;
+revoke all on public.br_admins from anon, authenticated;
+
 -- the owner's full profile (+ authoritative heart count)
 create or replace function public.my_profile() returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object('profile', p.profile, 'nickname', p.nickname, 'hearts', p.hearts,
-                            'created_at', p.created_at, 'updated_at', p.updated_at)
+                            'created_at', p.created_at, 'updated_at', p.updated_at,
+                            'admin', exists (select 1 from public.br_admins a where a.user_id = p.id))
   from public.profiles p where p.id = auth.uid()
 $$;
 
@@ -234,6 +251,7 @@ declare
   d_races int; d_solo int; d_jumps int;
   look   jsonb; room jsonb;
   clamped boolean := false;
+  adm    boolean := exists (select 1 from public.br_admins where user_id = auth.uid());
 begin
   if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
   if jsonb_typeof(p) is distinct from 'object' then raise exception 'bad_profile' using errcode = '22023'; end if;
@@ -282,7 +300,9 @@ begin
   for it in select * from public.br_items loop
     oldc := public.br_int(op->'owned', it.id);
     newc := public.br_int(p->'owned', it.id);
-    if it.special then
+    if adm then  -- the game owner has everything
+      cnt := case when it.slot = 'furniture' then 5 else 1 end;
+    elsif it.special then
       cnt := case when oldc > 0 then 1
                   when newc > 0 and case it.id
                     when 'r_cake'   then public.br_int(att, 'streak') >= 3
@@ -305,6 +325,7 @@ begin
   got := case when want <= 0 then want when fresh then 0 else greatest(0, least(want, cap_coins - g.coins)) end;
   if got < want then clamped := true; end if;
   f_coins := old_coins - spent + got;
+  if adm then f_coins := 999999; got := 0; clamped := false; end if;
   if f_coins < 0 and public.br_int(p, 'coins') >= 0 then
     raise exception 'economy_rejected' using errcode = 'P0001';
   end if;
@@ -350,6 +371,24 @@ begin
   on conflict (user_id) do update set day = excluded.day, coins = excluded.coins, xp = excluded.xp,
     races = excluded.races, solo = excluded.solo, jumps = excluded.jumps, clamped = excluded.clamped;
   return jsonb_build_object('coins', f_coins, 'xp', f_xp, 'clamped', clamped);
+end $$;
+
+-- Turn the caller's account into an admin account (needs an existing profile).
+create or replace function public.claim_admin(p_key text) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); pr jsonb;
+begin
+  if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  perform public.br_check_ban(uid);
+  if p_key is null or not exists (select 1 from public.br_admin_keys
+       where key_hash = encode(sha256(convert_to(p_key, 'UTF8')), 'hex')) then
+    raise exception 'bad_admin_key' using errcode = '42501';
+  end if;
+  select profile || jsonb_build_object('nickname', nickname) into pr from public.profiles where id = uid;
+  if pr is null then raise exception 'no_profile' using errcode = 'P0001'; end if;
+  insert into public.br_admins (user_id) values (uid) on conflict do nothing;
+  perform public.save_profile(pr, 1);  -- unlocks every item right away
+  return true;
 end $$;
 
 -- =====================================================================================
@@ -725,12 +764,14 @@ $$;
 -- =====================================================================================
 revoke execute on function public.my_profile() from public, anon;
 revoke execute on function public.save_profile(jsonb, int) from public, anon;
+revoke execute on function public.claim_admin(text) from public, anon;
 revoke execute on function public.send_heart(uuid) from public, anon;
 revoke execute on function public.toggle_like(uuid) from public, anon;
 revoke execute on function public.bump_plays(uuid, int) from public, anon;
 revoke execute on function public.submit_record(text, int, text) from public, anon;
 grant execute on function public.my_profile() to authenticated;
 grant execute on function public.save_profile(jsonb, int) to authenticated;
+grant execute on function public.claim_admin(text) to authenticated;
 grant execute on function public.send_heart(uuid) to authenticated;
 grant execute on function public.toggle_like(uuid) to authenticated;
 grant execute on function public.bump_plays(uuid, int) to authenticated;

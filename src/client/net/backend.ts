@@ -14,6 +14,7 @@ import {
   checkIn, claimMission, buy, equip, saveRoom, addStat, applyPlayCounters, applySoloClear, applyRaceResult, toPublic,
   sanitizeNickname,
 } from '../../shared/profile.ts';
+import { adminKey } from './admin.ts';
 import { OFFICIAL_MAPS } from '../../shared/officialMaps.ts';
 import { decodeInputs, verifyRun, TICK_MS } from '../../shared/physics.ts';
 import type { ThemeId } from '../../shared/tiles.ts';
@@ -88,6 +89,8 @@ export interface Backend {
   submitRun(id: string, inputs: string, counters: Counters): Promise<RunResult>;
   /** Write pending changes now (profile save, batched plays). */
   flush(): Promise<void>;
+  /** The game owner's account (server-verified): every item unlocked. */
+  isAdmin(): boolean;
   authInfo(): AuthInfo;
   /** Redirects to Google; the session is picked up by boot() when the browser comes back. */
   signInWithGoogle(): Promise<void>;
@@ -241,6 +244,7 @@ export class LocalBackend implements Backend {
   authInfo(): AuthInfo { return { kind: 'offline', signedIn: !!this.db.profile }; }
   async signInWithGoogle(): Promise<void> { throw new ApiError('온라인 서버(Supabase)가 설정되지 않아 구글 로그인을 쓸 수 없어요.'); }
   async linkGoogle(): Promise<void> { throw new ApiError('온라인 서버(Supabase)가 설정되지 않아 구글 계정을 연결할 수 없어요.'); }
+  isAdmin() { return false; }
   async signOut(): Promise<void> { throw new ApiError('오프라인 모드에는 로그아웃이 없어요.'); }
   async me() { return this.meNow(); }
   async register(nickname: string) {
@@ -504,6 +508,7 @@ export class SupabaseBackend implements Backend {
   /** OAuth error from the last redirect (shown once by boot). */
   redirectError: string | null = null;
   private profile: Profile | null = null;
+  private admin = false;
   private fetchedAt = 0;
   private dirty = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -544,6 +549,7 @@ export class SupabaseBackend implements Backend {
       b.authUser = data.session.user;
       b.setUser(data.session.user.id);
       await b.loadProfile();
+      await b.claimAdmin();
     } else {
       // reachability probe for first-time visitors (tiny response)
       ok(await sb.from('maps').select('id').limit(1), '서버에 연결할 수 없어요.');
@@ -573,14 +579,25 @@ export class SupabaseBackend implements Backend {
   }
 
   private async loadProfile() {
-    const r = ok(await this.sb.rpc('my_profile')) as { profile: Partial<Profile>; nickname: string; hearts: number; created_at: string } | null;
+    const r = ok(await this.sb.rpc('my_profile')) as { profile: Partial<Profile>; nickname: string; hearts: number; created_at: string; admin?: boolean } | null;
     this.fetchedAt = Date.now();
+    this.admin = !!r?.admin;
     if (!r) { this.profile = null; return; }
     if (this.dirty && this.profile) { this.profile.roomHearts = r.hearts; return; }
     const raw = { ...r.profile, id: this.uid!, nickname: r.nickname, roomHearts: r.hearts } as Profile;
     raw.createdAt ??= Date.parse(r.created_at) || Date.now();
     this.profile = normalizeProfile(raw, Date.now());
   }
+
+  /** This browser holds the owner's key: make whatever account is signed in here an admin account. */
+  private async claimAdmin() {
+    const key = adminKey();
+    if (!key || this.admin || !this.profile) return;
+    const r = await this.sb.rpc('claim_admin', { p_key: key });
+    if (r.error) { console.warn('[admin]', r.error.message); return; }
+    await this.loadProfile();
+  }
+  isAdmin() { return this.admin; }
 
   // ------------------------------------------------------------- profile saving
 
@@ -692,7 +709,7 @@ export class SupabaseBackend implements Backend {
     await this.flush();
     const r = await this.sb.auth.signOut();
     if (r.error) throw koreanError(r.error, '로그아웃하지 못했어요.');
-    this.uid = null; this.authUser = null; this.profile = null; this.likes = null;
+    this.uid = null; this.authUser = null; this.profile = null; this.admin = false; this.likes = null;
     this.local = { maps: [], offPlays: {} };
   }
 
@@ -729,6 +746,8 @@ export class SupabaseBackend implements Backend {
     if (r.error) throw koreanError(r.error, '계정을 만들지 못했어요.');
     this.profile = p;
     this.fetchedAt = Date.now();
+    this.admin = false;
+    await this.claimAdmin();
     return this.meNow();
   }
 

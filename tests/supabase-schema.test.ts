@@ -317,6 +317,32 @@ test('anti-cheat: replays must cover the claimed time, cannot be copied, counter
   assert.equal(m.plays, 40);
 });
 
+test('admin: only the secret key unlocks everything, and it survives normal saves', async () => {
+  const O = '00000000-0000-4000-8000-0000000000f8', N = '00000000-0000-4000-8000-0000000000f9';
+  await q('insert into auth.users (id) values ($1), ($2)', [O, N]);
+  await q("insert into br_admin_keys (key_hash) values (encode(sha256('owner-test-key'::bytea), 'hex'))");
+  const p = newProfile(O, '주인장', Date.now());
+  await fails(as(O, () => q("select claim_admin('owner-test-key')")), /no_profile/);
+  await save(O, p);
+  await save(N, newProfile(N, '일반인', Date.now()));
+  await fails(as(N, () => q("select claim_admin('guess')")), /bad_admin_key/);
+  await fails(as(N, () => q('select claim_admin(null)')), /bad_admin_key/);
+  await fails(as(null, () => q("select claim_admin('owner-test-key')")), /permission denied/);
+  await fails(as(N, () => q('select * from br_admin_keys')), /permission denied/);
+  await fails(as(N, () => q('insert into br_admins (user_id) values ($1)', [N])), /permission denied/);
+  await as(O, () => q("select claim_admin('owner-test-key')"));
+  const s = await stored(O) as P & { owned: Record<string, number> };
+  for (const it of ITEMS) assert.ok(s.owned[it.id] >= 1, it.id);
+  assert.equal((await row(O)).coins, 999999);
+  await save(O, { ...p, coins: 5, look: { ...p.look, hat: 'h_crown' } });
+  assert.equal((await row(O)).coins, 999999);
+  assert.equal((await row(O)).look.hat, 'h_crown');
+  // everyone else stays normal, even when claiming to be admin
+  await save(N, { ...newProfile(N, '일반인', Date.now()), admin: true, look: { ...p.look, hat: 'h_crown' } });
+  assert.equal((await row(N)).look.hat, 'h_none');
+  assert.equal((await row(N)).coins, 100);
+});
+
 test('anti-cheat: a ban removes records and blocks every write; players cannot call it', async () => {
   const M = '60000000-0000-4000-8000-000000000001';
   await as(X, () => q('select submit_record($1, 2000, $2)', [M, '1' + (130).toString(36)]));

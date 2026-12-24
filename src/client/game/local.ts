@@ -2,7 +2,7 @@
 // input recording, so the server can verify a clear by replaying the exact same inputs.
 import { Level } from '../../shared/map.ts';
 import {
-  spawnState, step, encodeInputs, TICK_MS, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT, EV_DIE, EV_PORTAL, type PlayerState,
+  spawnState, step, encodeInputs, TICK_MS, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT, EV_DIE, EV_PORTAL, type PlayerState, type DraftCtx,
 } from '../../shared/physics.ts';
 import type { Look } from '../../shared/cosmetics.ts';
 import { GameView, type Actor } from './view.ts';
@@ -26,6 +26,10 @@ export interface LocalRunOpts {
   countdown: boolean;
   /** Start position override (editor "test from here"); disables recording validity. */
   startAt?: { x: number; y: number } | null;
+  /** Tutorial: draft context for this tick (the coach running ahead). Never set for recorded runs. */
+  draft?: (s: PlayerState) => DraftCtx;
+  /** Called with every tick's simulation events. */
+  onEvents?: (ev: number, s: PlayerState) => void;
   onFinish: (r: { inputs: string; ticks: number; stats: RunStats; valid: boolean }) => void;
 }
 
@@ -89,6 +93,7 @@ export class LocalRun {
     a.y = this.prev.y + (s.y - this.prev.y) * alpha;
     a.vx = s.vx; a.vy = s.vy; a.grounded = s.grounded; a.face = s.face; a.dead = s.dead > 0; a.finished = s.finished;
     a.dashing = s.dashT > 0;
+    a.drafting = s.draftT > 0;
     this.view.world = s;
   }
 
@@ -108,7 +113,7 @@ export class LocalRun {
       this.prev = { x: this.state.x, y: this.state.y };
       const bits = this.finished ? 0 : this.input.bits();
       if (!this.finished) this.rec.push(bits);
-      const ev = step(this.level, this.state, bits, this.tick, this.opts.airJumps, this.opts.dashes ?? 0);
+      const ev = step(this.level, this.state, bits, this.tick, this.opts.airJumps, this.opts.dashes ?? 0, this.opts.draft?.(this.state));
       this.tick++;
       this.view.tick = this.tick;
       if (!this.finished) this.stats.ticks = this.tick;
@@ -118,6 +123,7 @@ export class LocalRun {
       if (ev & EV_DIE) this.stats.deaths++;
       this.actor.vy = this.state.vy;
       this.view.events(this.actor, ev, this.state);
+      if (ev) this.opts.onEvents?.(ev, this.state);
       if (ev & EV_PORTAL) this.prev = { x: this.state.x, y: this.state.y };
       if ((ev & EV_FINISH) && !this.finished) {
         this.finished = true;

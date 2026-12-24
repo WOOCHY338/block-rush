@@ -3,7 +3,7 @@
 import { T } from './tiles.ts';
 import { encodeTiles, registerOfficialMap, type MapData, type MapSettings, type Mover } from './map.ts';
 
-class Builder {
+export class Builder {
   readonly w: number;
   readonly h: number;
   readonly t: Uint8Array;

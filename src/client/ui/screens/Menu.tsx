@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { Btn, Icon, Logo, Avatar } from '../common.tsx';
-import { useApp, go, setState, toast } from '../../state/app.ts';
+import { useApp, go, setState } from '../../state/app.ts';
 import { levelFromXp, type Look } from '../../../shared/cosmetics.ts';
 import { getTileSprite } from '../../game/art/world.ts';
 import { getCharFrame, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from '../../game/art/character.ts';
 import { T } from '../../../shared/tiles.ts';
 import { audio } from '../../game/audio/audio.ts';
+import { tutorialDone } from './Tutorial.tsx';
 import { net } from '../../net/socket.ts';
 import type { UiIcon } from '../../game/art/icons.ts';
 
@@ -88,6 +89,7 @@ export function Menu() {
           <Avatar look={me.profile.look} scale={1} />
           <span>{me.profile.nickname}</span>
           <span className="chip">Lv.{lv.level}</span>
+          {backend?.isAdmin() && <span className="chip gold" title="모든 아이템이 열려 있어요">관리자</span>}
           <span className="prog xp hide-sm" style={{ width: 90 }} title={`경험치 ${lv.into}/${lv.need}`}><i style={{ width: `${(lv.into / lv.need) * 100}%` }} /></span>
         </div>
         <div className="spacer" />
@@ -136,7 +138,7 @@ export function Menu() {
             </div>
           )}
           {online && conn !== 'online' && <div className="small gold">Supabase와 다시 연결하는 중...</div>}
-          <Btn variant="ghost" size="sm" icon="info" onClick={() => toast('이동: A/D 또는 ←/→ · 점프: Space/W/↑ · 길게 누르면 더 높이 점프', 'info')}>조작법</Btn>
+          <Btn variant={tutorialDone() ? 'ghost' : 'primary'} size="sm" icon="info" onClick={() => go({ name: 'tutorial' })}>{tutorialDone() ? '튜토리얼 · 조작법' : '처음이라면? 1분 튜토리얼'}</Btn>
         </div>
       </div>
     </div>

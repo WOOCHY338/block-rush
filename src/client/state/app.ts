@@ -22,6 +22,7 @@ export type Screen =
   | { name: 'editor'; id?: string | null }
   | { name: 'solo'; id: string }
   | { name: 'profile'; userId?: string }
+  | { name: 'tutorial' }
   | { name: 'shop' }
   | { name: 'myroom'; userId?: string }
   | { name: 'settings' };
@@ -79,7 +80,7 @@ export function back() {
     const h = [...s.history];
     let prev = h.pop();
     // never go back into transient screens
-    while (prev && (prev.name === 'race' || prev.name === 'boot' || prev.name === 'welcome')) prev = h.pop();
+    while (prev && (prev.name === 'race' || prev.name === 'boot' || prev.name === 'welcome' || prev.name === 'tutorial')) prev = h.pop();
     return { screen: prev ?? { name: 'menu' }, history: h };
   });
 }

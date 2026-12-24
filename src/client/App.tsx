@@ -9,6 +9,7 @@ import { RaceScreen } from './ui/screens/Race.tsx';
 import { MapBrowser } from './ui/screens/MapBrowser.tsx';
 import { MapDetail } from './ui/screens/MapDetail.tsx';
 import { SoloScreen } from './ui/screens/Solo.tsx';
+import { TutorialScreen } from './ui/screens/Tutorial.tsx';
 import { EditorScreen } from './ui/screens/Editor.tsx';
 import { Profile } from './ui/screens/Profile.tsx';
 import { Shop } from './ui/screens/Shop.tsx';
@@ -27,7 +28,7 @@ export function App() {
     return () => window.removeEventListener('contextmenu', prevent);
   }, []);
 
-  const fullscreen = screen.name === 'race' || screen.name === 'solo' || screen.name === 'editor';
+  const fullscreen = screen.name === 'race' || screen.name === 'solo' || screen.name === 'tutorial' || screen.name === 'editor';
   let body: React.ReactNode = null;
   switch (screen.name) {
     case 'boot': body = <div className="screen" style={{ display: 'grid', placeItems: 'center' }}><div className="muted">불러오는 중...</div></div>; break;
@@ -39,6 +40,7 @@ export function App() {
     case 'maps': body = <MapBrowser />; break;
     case 'map': body = <MapDetail id={screen.id} key={screen.id} />; break;
     case 'solo': body = <SoloScreen id={screen.id} key={screen.id} />; break;
+    case 'tutorial': body = <TutorialScreen />; break;
     case 'editor': body = <EditorScreen id={screen.id ?? null} key={screen.id ?? 'new'} />; break;
     case 'profile': body = <Profile userId={screen.userId} key={screen.userId ?? 'me'} />; break;
     case 'shop': body = <Shop />; break;

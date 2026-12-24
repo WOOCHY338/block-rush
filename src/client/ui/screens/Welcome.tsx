@@ -27,8 +27,7 @@ export function Welcome() {
       connectRealtime();
       audio.play('levelup');
       toast(`환영해요, ${me.profile.nickname} 님! 시작 선물로 100코인을 드렸어요.`, 'coin');
-      go({ name: 'menu' });
-      audio.music('menu');
+      go({ name: 'tutorial' }); // new racers learn the controls first (can be skipped)
     } catch (e) {
       toast(errText(e), 'bad');
     } finally {
