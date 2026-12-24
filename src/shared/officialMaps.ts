@@ -1438,7 +1438,7 @@ function map13(): MapData {
   b.set(306, G - 5, D.SPIKE_UP);
   b.set(318, G - 5, D.BOOST_R); // last burst to the line
   b.finish(344, G - 4);
-  b.decorate([D.DECO_LAMP, D.DECO_SIGN, D.DECO_LAMP, D.DECO_CRYSTAL], 5, 17);
+  b.decorate([D.DECO_LAMP], 11, 17); // sparse, and nothing that could pass for a spike or an arrow
   return b.build();
 }
 
@@ -1648,7 +1648,7 @@ function map16(): MapData {
   b.ground(536, 546, G + 1);
   b.ground(546, 580, G - 2);
   b.finish(558, G - 2);
-  b.decorate([D.DECO_ROCK, D.DECO_SIGN, D.DECO_BUSH, D.DECO_LAMP], 5, 37);
+  b.decorate([D.DECO_ROCK, D.DECO_BUSH, D.DECO_LAMP], 9, 37);
   return b.build();
 }
 

@@ -133,6 +133,11 @@ function cached(key: string, make: () => HTMLCanvasElement): HTMLCanvasElement {
 }
 
 /** Which family of tile shapes a theme draws with (its colours are its own). */
+/** Busy city backdrops: gameplay tiles get glowing, colour-coded variants so they never blend in. */
+function isCity(t: ThemeId): boolean {
+  return t === 'neon' || t === 'outskirts';
+}
+
 const STYLE: Partial<Record<ThemeId, ThemeId>> = { sakura: 'meadow', neon: 'factory', outskirts: 'factory', desert: 'cave', abyss: 'cave' };
 function styleOf(t: ThemeId): ThemeId {
   return STYLE[t] ?? t;
@@ -246,8 +251,8 @@ const TP: Record<ThemeId, TerrainPal> = {
     t: [hx('#2a3050'), hx('#12968e'), hx('#2ef0e4'), hx('#d8fffc')],
     peb: [hx('#46507c'), hx('#0e1020')],
     x: [hx('#ff3d9a'), hx('#7a1e56'), hx('#ffe14a')],
-    k: [hx('#241a3a'), hx('#3c2c5c'), hx('#584284'), hx('#a884e8')],
-    kSeam: hx('#130e22'),
+    k: [hx('#26304a'), hx('#465274'), hx('#6a7aa4'), hx('#c0d0f4')],
+    kSeam: hx('#141a2c'),
     p: [hx('#1a1e36'), hx('#8a2460'), hx('#ff3d9a'), hx('#ffc0e0')],
     pAcc: hx('#ffe14a'),
   },
@@ -931,7 +936,7 @@ function platformTile(theme: ThemeId, mask: number, v: number): HTMLCanvasElemen
 // SPIKES — universal, high-contrast palette (consistent with hazardBox: spikes fill the half
 // of the tile on their base side).
 
-const SPK = {
+const SPK_STD = {
   out: hx('#120a16'),
   hi: hx('#ffffff'),
   lit: hx('#e9eef6'),
@@ -941,7 +946,18 @@ const SPK = {
   baseD: hx('#b8344f'),
 };
 
-function spikeTile(id: number): HTMLCanvasElement {
+const SPK_CITY: typeof SPK_STD = {
+  out: hx('#1a0208'),
+  hi: hx('#ffffff'),
+  lit: hx('#fff2ee'),
+  mid: hx('#ff8a7a'),
+  sh: hx('#ff2b3c'),
+  base: hx('#ff2b3c'),
+  baseD: hx('#ffd0c8'),
+};
+
+function spikeTile(id: number, city = false): HTMLCanvasElement {
+  const SPK = city ? SPK_CITY : SPK_STD;
   // local coords: u along the base (0..15), v = distance from the base (0 = tile edge).
   const b = new PB(16, 16);
   const map = (u: number, v: number): [number, number] => {
@@ -981,6 +997,7 @@ function spikeTile(id: number): HTMLCanvasElement {
   // close the base plate ends against the tile edge
   put(0, 0, SPK.out);
   put(15, 0, SPK.out);
+  if (city) outline(b, hx('#ff3040', 150)); // warning glow around the dark outline
   return b.toCanvas();
 }
 
@@ -1624,7 +1641,7 @@ export function getTileSprite(theme: ThemeId, tileId: number, mask: number, vari
     case T.SPIKE_DOWN:
     case T.SPIKE_LEFT:
     case T.SPIKE_RIGHT:
-      return cached(`s|${tileId}`, () => spikeTile(tileId));
+      return cached(`s|${tileId}|${isCity(theme) ? 1 : 0}`, () => spikeTile(tileId, isCity(theme)));
     case T.JUMP_PAD:
       return getPadSprite(theme, 0);
     case T.CHECKPOINT:
@@ -1828,6 +1845,8 @@ interface Layer {
 
 interface BgDef {
   layers: Layer[];
+  /** Translucent wash over the scenery so gameplay tiles stand out in front of it. */
+  veil?: string;
   ambient: (ctx: CanvasRenderingContext2D, camX: number, camY: number, vw: number, vh: number, t: number) => void;
 }
 
@@ -2691,6 +2710,7 @@ function buildNeon(): BgDef {
   };
   const cars = pts(8002, 10), drops = pts(8003, 90), splash = pts(8004, 16);
   return {
+    veil: 'rgba(16,12,40,0.56)',
     layers: [
       makeLayer(smog, 0.02, 0.02, 'bottom', -40, null, { drift: 2 }),
       makeLayer(far, 0.07, 0.05, 'bottom', -14, '#5a2c6c'),
@@ -2717,7 +2737,7 @@ function buildNeon(): BgDef {
         const fall = t * (near2 ? 330 : 230) + d.y * (vh + 20);
         const y = Math.floor(mod(fall - camY * 0.3, vh + 20)) - 10;
         const x = Math.floor(mod(d.x * (vw + 20) - fall * 0.16 - camX * (near2 ? 0.8 : 0.4), vw + 20)) - 10;
-        ctx.fillStyle = near2 ? '#a8c8f0' : '#6a70b0';
+        ctx.fillStyle = near2 ? '#5a6c9c' : '#3c4472';
         const len = near2 ? 6 : 4;
         ctx.fillRect(x, y, 1, len >> 1);
         ctx.fillRect(x - 1, y + (len >> 1), 1, len >> 1);
@@ -3005,6 +3025,7 @@ function buildOutskirts(): BgDef {
   };
   const dust = pts(11002, 44), drones = pts(11003, 4);
   return {
+    veil: 'rgba(34,14,40,0.3)',
     layers: [
       makeLayer(sun, 0.02, 0.02, 'bottom', -72, null),
       makeLayer(far, 0.06, 0.04, 'bottom', -52, '#6a2e48', { glow: fg.toCanvas(), glowSpeed: 1.8 }),
@@ -3087,6 +3108,10 @@ export function drawBackground(ctx: CanvasRenderingContext2D, theme: ThemeId, ca
   ctx.drawImage(getSky(theme, vw, vh), 0, 0);
   const bg = getBg(theme);
   for (const L of bg.layers) drawLayer(ctx, L, cx, cy, vw, vh, t);
+  if (bg.veil) {
+    ctx.fillStyle = bg.veil;
+    ctx.fillRect(0, 0, vw, vh);
+  }
   bg.ambient(ctx, cx, cy, vw, vh, t);
   ctx.imageSmoothingEnabled = prevSmooth;
 }
@@ -3169,8 +3194,14 @@ const SW_BLUE = [hx('#1a3a8a'), hx('#2f6ee0'), hx('#55a8ff'), hx('#bfe0ff')];
 const BEAT_A = [hx('#6a1e78'), hx('#b43ad0'), hx('#e070ff'), hx('#f6c8ff')];
 const BEAT_B = [hx('#145e4a'), hx('#1fa678'), hx('#3fe0a0'), hx('#c0ffe4')];
 
-function colourBlock(ramp: number[], on: boolean, glyph: 'gem' | 'note', alt: boolean): HTMLCanvasElement {
+function colourBlock(ramp: number[], on: boolean, glyph: 'gem' | 'note', alt: boolean, city = false): HTMLCanvasElement {
   const b = new PB(16, 16);
+  if (!on && city) {
+    b.rect(1, 1, 14, 14, hx('#080814', 190));
+    for (let i = 0; i < 16; i++) { b.set(i, 0, ramp[2]); b.set(i, 15, ramp[1]); b.set(0, i, ramp[1]); b.set(15, i, ramp[1]); }
+    for (let k = 4; k < 12; k++) { b.set(k, k, ramp[1]); b.set(15 - k, k, ramp[1]); } // crossed out: not solid now
+    return b.toCanvas();
+  }
   if (!on) {
     dottedFrame(b, ramp[2], 1);
     if (glyph === 'note') { b.set(7, 6, ramp[1]); b.set(8, 9, ramp[1]); } else { b.set(7, 7, ramp[1]); b.set(8, 8, ramp[1]); }
@@ -3236,6 +3267,18 @@ function boostTile(dir: number, frame: number): HTMLCanvasElement {
 function conveyorTile(theme: ThemeId, dir: number, frame: number): HTMLCanvasElement {
   const P = TP[theme] ?? TP.meadow;
   const b = new PB(16, 16);
+  if (isCity(theme)) {
+    const [d, m, l] = dir > 0 ? [hx('#0c4a34'), hx('#22d07a'), hx('#c8ffe0')] : [hx('#5a1e0a'), hx('#ff7a1e'), hx('#ffe0b0')];
+    b.rect(0, 0, 16, 16, hx('#0e0e1a'));
+    for (let x = 0; x < 16; x++) { b.set(x, 0, P.out); b.set(x, 1, l); b.set(x, 2, m); b.set(x, 13, d); b.set(x, 14, m); b.set(x, 15, P.out); }
+    // one big chevron per tile, sliding the way the belt runs
+    const o = mod(frame, 4) * 4;
+    for (let k = 0; k < 9; k++) {
+      const tip = k < 5 ? k : 8 - k;
+      for (let q = 0; q < 4; q++) { const x = mod(3 + tip + q + o, 16); b.set(dir > 0 ? x : 15 - x, 3 + k + (k > 4 ? 1 : 0), q === 3 ? l : m); if (k === 4) b.set(dir > 0 ? x : 15 - x, 8, q === 3 ? l : m); }
+    }
+    return b.toCanvas();
+  }
   const body = styleOf(theme) === 'meadow' || styleOf(theme) === 'night' ? P.k : P.p;
   b.rect(0, 0, 16, 16, body[1]);
   // belt tread (top 4 px) with moving teeth
@@ -3333,22 +3376,22 @@ export function getGimmickSprite(theme: ThemeId, id: number, look: GimmickLook):
     case T.SWITCH:
       return cached(`gm|sw|${look.sw}|${look.warn ? 1 : 0}`, () => switchTile(look.sw, look.warn));
     case T.SW_RED:
-      return cached(`gm|r|${look.on ? 1 : 0}`, () => colourBlock(SW_RED, look.on, 'gem', false));
+      return cached(`gm|r|${isCity(theme) ? 1 : 0}|${look.on ? 1 : 0}`, () => colourBlock(SW_RED, look.on, 'gem', false, isCity(theme)));
     case T.SW_BLUE:
-      return cached(`gm|b|${look.on ? 1 : 0}`, () => colourBlock(SW_BLUE, look.on, 'gem', false));
+      return cached(`gm|b|${isCity(theme) ? 1 : 0}|${look.on ? 1 : 0}`, () => colourBlock(SW_BLUE, look.on, 'gem', false, isCity(theme)));
     case T.BEAT_A:
     case T.BEAT_B: {
       const alt = look.on && look.warn && f4 < 2;
       const ghostBlink = !look.on && look.warn && f4 < 2;
       const ramp = id === T.BEAT_A ? BEAT_A : BEAT_B;
-      return cached(`gm|bt|${id}|${look.on ? 1 : 0}|${alt ? 1 : 0}|${ghostBlink ? 1 : 0}`, () => {
+      return cached(`gm|bt|${isCity(theme) ? 1 : 0}|${id}|${look.on ? 1 : 0}|${alt ? 1 : 0}|${ghostBlink ? 1 : 0}`, () => {
         if (ghostBlink) {
           const b = new PB(16, 16);
           dottedFrame(b, ramp[3], 1);
           dottedFrame(b, ramp[2], 3);
           return b.toCanvas();
         }
-        return colourBlock(ramp, look.on, 'note', alt);
+        return colourBlock(ramp, look.on, 'note', alt, isCity(theme));
       });
     }
     case T.BOOST_R:
