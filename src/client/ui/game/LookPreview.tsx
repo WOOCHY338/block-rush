@@ -28,6 +28,7 @@ export function LookPreview({ look, theme = 'meadow', height = 200 }: { look: Lo
     const view = new GameView(el, level, theme);
     view.showNames = false;
     view.muted = true;
+    view.framing = false;
     view.fixedScale = 2 * Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
     view.resize();
     const s = spawnState(level);

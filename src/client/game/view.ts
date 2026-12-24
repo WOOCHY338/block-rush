@@ -47,6 +47,10 @@ interface Particle {
 }
 
 const CHUNK = 32; // tiles
+/** Where the followed racer sits on screen (0 = top): low, with open sky above, on every map. */
+const FRAME_Y = 0.67;
+/** How far the camera may leave the map vertically to keep that framing (px). */
+const OVER_TOP = 10 * TILE, OVER_BOTTOM = 3 * TILE;
 
 export class GameView {
   readonly canvas: HTMLCanvasElement;
@@ -60,6 +64,10 @@ export class GameView {
   theme: ThemeId;
   camX = 0;
   camY = 0;
+  /** Game framing (racer low on screen on every map). Off for small previews. */
+  framing = true;
+  private portalCut = false; // went through a portal: jump to its height instead of panning
+  private footY = 0; // last standing height of the followed racer
   private shakeT = 0;
   private shakeMag = 0;
   private flashT = 0;
@@ -166,6 +174,7 @@ export class GameView {
   /** React to simulation events of an actor (feedback / "타격감"). */
   events(a: Actor, ev: number, s?: PlayerState | null) {
     if (!ev) return;
+    if ((ev & EV_PORTAL) && a.self) this.portalCut = true;
     const loud = a.self ? 1 : 0.35;
     const pan = a.self ? 0 : Math.max(-1, Math.min(1, (a.x - this.camX - this.vw / 2) / (this.vw / 2)));
     const near = a.self || Math.abs(a.x - (this.camX + this.vw / 2)) < this.vw;
@@ -398,26 +407,59 @@ export class GameView {
     if (!a) return;
     const look = Math.max(-1, Math.min(1, a.vx / PHYS.MAX_RUN)) * this.vw * 0.12;
     const tx = a.x + PHYS.W / 2 - this.vw * 0.42 + look;
-    const ty = a.y + PHYS.H / 2 - this.vh * 0.55;
+    // falling well below the last foothold: look down so the landing is visible
+    if (a.grounded || a.y < this.footY) this.footY = a.y;
+    const drop = this.framing ? Math.min(this.vh * 0.17, Math.max(0, a.y - this.footY - TILE * 1.5) * 0.9) : 0;
+    const ty = a.y + PHYS.H / 2 - this.vh * this.frameY() + drop;
     const k = 1 - Math.pow(0.0009, dt);
-    const ky = 1 - Math.pow(a.grounded || a.vy > 3 ? 0.002 : 0.08, dt);
+    const ky = 1 - Math.pow(drop > 0 ? 0.00005 : a.grounded || a.vy > 3 ? 0.002 : 0.08, dt);
     this.camX += (tx - this.camX) * k;
-    this.camY += (ty - this.camY) * ky;
+    if (this.portalCut) { this.portalCut = false; this.footY = a.y; this.camY = a.y + PHYS.H / 2 - this.vh * this.frameY(); }
+    else this.camY += (ty - this.camY) * ky;
     this.clampCamera();
   }
 
   clampCamera() {
     const maxX = Math.max(0, this.level.pxW - this.vw);
-    const maxY = Math.max(0, this.level.pxH + 8 - this.vh);
+    const maxY = Math.max(0, this.level.pxH + (this.framing ? OVER_BOTTOM : 8) - this.vh);
     this.camX = Math.max(0, Math.min(maxX, this.camX));
-    this.camY = Math.max(Math.min(0, this.level.pxH - this.vh), Math.min(maxY, this.camY));
+    this.camY = Math.max(Math.min(this.framing ? -OVER_TOP : 0, this.level.pxH - this.vh), Math.min(maxY, this.camY));
+  }
+
+  private frameY() { return this.framing ? FRAME_Y : 0.55; }
+
+  /** The camera can look past the map's top and bottom: carry solid walls, ceilings and ground on. */
+  private drawBeyond(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+    const L = this.level;
+    const tx0 = Math.max(0, Math.floor(cx / TILE)), tx1 = Math.min(L.w - 1, Math.floor((cx + this.vw) / TILE));
+    for (const [row, from, to] of [[0, Math.floor(cy / TILE), -1], [L.h - 1, L.h, Math.floor((cy + this.vh) / TILE)]] as const) {
+      if (from > to) continue;
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const t = L.get(tx, row);
+        const wall = t === T.GROUND || t === T.BLOCK;
+        const door = t === T.SW_RED || t === T.SW_BLUE || t === T.BEAT_A || t === T.BEAT_B || t === T.CRACKED;
+        if (!wall && !(door && row === 0)) continue;
+        const side = (x: number) => x < 0 || x >= L.w || L.get(x, row) === T.GROUND || L.get(x, row) === T.BLOCK;
+        const mask = 5 | (side(tx + 1) ? 2 : 0) | (side(tx - 1) ? 8 : 0);
+        // the map's own edge row is redrawn too, without its outline, so no seam shows
+        for (let ty = row === 0 ? from : L.h - 1; ty <= (row === 0 ? 0 : to); ty++) {
+          const x = tx * TILE - cx, y = ty * TILE - cy;
+          if (door) { if (ty !== 0) this.drawGimmick(ctx, t, tx, x, y); continue; }
+          if (ty === 0 && L.get(tx, 1) !== T.GROUND && L.get(tx, 1) !== T.BLOCK) continue;
+          if (ty === L.h - 1 && L.get(tx, ty - 1) !== T.GROUND && L.get(tx, ty - 1) !== T.BLOCK) continue;
+          const spr = getTileSprite(this.theme, t, mask, ((tx * 73856093) ^ (ty * 19349663)) & 255);
+          if (spr) ctx.drawImage(spr, x, y);
+        }
+      }
+    }
   }
 
   snapCamera() {
     const a = this.follow ? this.actors.get(this.follow) : null;
     if (!a) return;
+    this.footY = a.y;
     this.camX = a.x + PHYS.W / 2 - this.vw * 0.42;
-    this.camY = a.y + PHYS.H / 2 - this.vh * 0.55;
+    this.camY = a.y + PHYS.H / 2 - this.vh * this.frameY();
     this.clampCamera();
   }
 
@@ -476,6 +518,7 @@ export class GameView {
         ctx.drawImage(this.chunk(ccx, ccy), ccx * CHUNK * TILE - cx, ccy * CHUNK * TILE - cy);
       }
     }
+    if (this.framing && this.follow) this.drawBeyond(ctx, cx, cy);
     // animated tiles in view
     const tx0 = Math.max(0, Math.floor(cx / TILE)), tx1 = Math.min(L.w - 1, Math.floor((cx + this.vw) / TILE));
     const ty0 = Math.max(0, Math.floor(cy / TILE)), ty1 = Math.min(L.h - 1, Math.floor((cy + this.vh) / TILE));
