@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OFFICIAL_MAPS } from '../src/shared/officialMaps.ts';
-import { Level, validateMapData } from '../src/shared/map.ts';
+import { Level, validateMapData, emptyMap, MAP_LIMITS, OFFICIAL_MAX_W } from '../src/shared/map.ts';
 import { solve } from '../src/shared/solver.ts';
 import { verifyRun, encodeInputs, decodeInputs } from '../src/shared/physics.ts';
 
@@ -25,4 +25,11 @@ test('official map ids are unique and include the gimmick showcase maps', () => 
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ['off-rush-intro', 'off-switch-factory', 'off-portal-cave', 'off-rush-hour']) assert.ok(ids.includes(id), id);
   for (const m of OFFICIAL_MAPS) assert.equal(typeof m.settings.dashes, 'number');
+});
+
+test('only the bundled official maps may exceed the user map width limit', () => {
+  for (const m of OFFICIAL_MAPS) assert.ok(m.data.w <= OFFICIAL_MAX_W, `${m.id} is ${m.data.w} wide`);
+  const wide = emptyMap(MAP_LIMITS.maxW + 50, 24);
+  assert.equal(validateMapData(wide, true).ok, false, 'user maps keep the 600 tile limit');
+  assert.ok(validateMapData(emptyMap(MAP_LIMITS.maxW, 24), true).ok);
 });

@@ -1,7 +1,7 @@
 // Official maps shipped with the game (seeded into the DB and available offline).
 // Built with a tiny level-building DSL so geometry stays consistent and easy to tweak.
 import { T } from './tiles.ts';
-import { encodeTiles, type MapData, type MapSettings, type Mover } from './map.ts';
+import { encodeTiles, registerOfficialMap, type MapData, type MapSettings, type Mover } from './map.ts';
 
 class Builder {
   readonly w: number;
@@ -53,7 +53,7 @@ class Builder {
     }
   }
   build(): MapData {
-    return { v: 1, w: this.w, h: this.h, tiles: encodeTiles(this.t), movers: this.movers };
+    return registerOfficialMap({ v: 1, w: this.w, h: this.h, tiles: encodeTiles(this.t), movers: this.movers });
   }
 }
 
@@ -67,7 +67,7 @@ const D = T;
 
 function map1(): MapData {
   // 첫 질주 — tutorial-ish, readable, gaps never above 5.
-  const b = new Builder(330, 24);
+  const b = new Builder(640, 24);
   const G = 19;
   b.ground(0, 15, G);
   b.set(3, G - 1, D.START);
@@ -118,11 +118,53 @@ function map1(): MapData {
   b.set(262, G - 1, D.CHECKPOINT);
   b.rect(265, G - 2, 267, G, D.BLOCK);
   b.rect(270, G - 4, 272, G, D.BLOCK);
-  b.ground(276, 330, G); // final sprint
+  b.ground(276, 300, G);
   b.set(284, G - 1, D.SPIKE_UP);
   b.set(292, G - 1, D.SPIKE_UP);
-  b.set(298, G - 1, D.SPIKE_UP);
-  b.finish(306, G);
+  // --- third part: a staircase climb, a platform bridge, a pad tower and rolling hills
+  b.ground(304, 312, G - 2);
+  b.ground(315, 322, G - 5);
+  b.ground(325, 332, G - 8);
+  b.set(327, G - 9, D.CHECKPOINT);
+  b.ground(335, 350, G - 11);
+  b.set(341, G - 12, D.SPIKE_UP);
+  b.set(345, G - 12, D.SPIKE_UP);
+  b.ground(354, 360, G - 8);
+  b.ground(364, 370, G - 5);
+  b.ground(374, 392, G - 2);
+  b.set(376, G - 3, D.CHECKPOINT);
+  b.set(383, G - 3, D.SPIKE_UP);
+  b.set(384, G - 3, D.SPIKE_UP);
+  b.ground(392, 420, G); // platform bridge over a spike bed
+  b.row(395, 419, G - 1, D.SPIKE_UP);
+  b.row(396, 400, G - 4, D.PLATFORM);
+  b.row(404, 408, G - 4, D.PLATFORM);
+  b.row(412, 416, G - 4, D.PLATFORM);
+  b.ground(420, 436, G - 2);
+  b.set(422, G - 3, D.CHECKPOINT);
+  b.set(429, G - 3, D.SPIKE_UP);
+  b.ground(436, 446, G);
+  b.set(443, G - 1, D.JUMP_PAD);
+  b.ground(449, 462, G - 7);
+  b.set(455, G - 8, D.SPIKE_UP);
+  b.ground(466, 474, G - 9);
+  b.ground(478, 490, G - 6);
+  b.set(480, G - 7, D.CHECKPOINT);
+  b.set(485, G - 7, D.SPIKE_UP);
+  b.ground(494, 510, G - 3);
+  b.rect(500, G - 5, 502, G - 3, D.BLOCK);
+  b.ground(514, 530, G - 1); // rolling hills
+  b.set(521, G - 2, D.SPIKE_UP);
+  b.ground(534, 550, G - 3);
+  b.set(536, G - 4, D.CHECKPOINT);
+  b.set(542, G - 4, D.SPIKE_UP);
+  b.ground(554, 570, G - 1);
+  b.set(561, G - 2, D.SPIKE_UP);
+  b.ground(574, 640, G); // final sprint
+  b.set(584, G - 1, D.SPIKE_UP);
+  b.set(592, G - 1, D.SPIKE_UP);
+  b.set(600, G - 1, D.SPIKE_UP);
+  b.finish(612, G);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_GRASS, D.DECO_BUSH, D.DECO_ROCK], 3, 11);
   b.set(8, G - 1, D.DECO_SIGN);
   return b.build();
@@ -130,9 +172,9 @@ function map1(): MapData {
 
 function map2(): MapData {
   // 버섯 동굴 — ceilings, low passages, one-way platforms.
-  const b = new Builder(330, 26);
+  const b = new Builder(620, 26);
   const G = 21;
-  b.rect(0, 0, 330, 3, D.GROUND); // ceiling
+  b.rect(0, 0, 620, 3, D.GROUND); // ceiling
   b.ground(0, 22, G);
   b.set(3, G - 1, D.START);
   b.rect(14, 3, 22, 14, D.GROUND); // low ceiling chunk
@@ -192,13 +234,62 @@ function map2(): MapData {
   b.ground(280, 284, G - 3);
   b.rect(265, 3, 286, 6, D.GROUND);
   b.row(265, 286, 6, D.SPIKE_DOWN);
-  b.ground(284, 330, G - 2); // final run
+  b.ground(284, 330, G - 2);
   b.set(290, G - 3, D.SPIKE_UP);
   b.rect(296, G - 5, 298, G - 2, D.BLOCK);
-  b.set(303, G - 3, D.SPIKE_UP);
-  b.set(304, G - 3, D.SPIKE_UP);
-  b.set(308, G - 3, D.SPIKE_UP);
-  b.finish(312, G - 2);
+  // --- the deep warren: crawl tunnels, a mushroom ladder to the roof and back down
+  b.set(302, G - 3, D.CHECKPOINT);
+  b.rect(306, 3, 326, G - 6, D.GROUND); // low tunnel (4 tiles high)
+  b.set(316, G - 3, D.SPIKE_UP);
+  b.ground(330, 359, G);
+  b.row(332, 359, G - 1, D.SPIKE_UP);
+  b.row(332, 336, G - 4, D.PLATFORM); // mushroom ladder
+  b.row(339, 343, G - 6, D.PLATFORM);
+  b.row(346, 350, G - 8, D.PLATFORM);
+  b.row(353, 357, G - 10, D.PLATFORM);
+  b.ground(360, 370, G - 12);
+  b.set(362, G - 13, D.CHECKPOINT);
+  b.set(366, G - 13, D.SPIKE_UP);
+  b.ground(374, 378, G - 9);
+  b.ground(382, 388, G - 6);
+  b.ground(392, 410, G - 3);
+  b.set(394, G - 4, D.CHECKPOINT);
+  b.rect(398, 3, 404, 8, D.GROUND);
+  b.row(398, 404, 8, D.SPIKE_DOWN);
+  b.set(406, G - 4, D.SPIKE_UP);
+  b.set(407, G - 4, D.SPIKE_UP);
+  b.ground(410, 424, G);
+  b.set(413, G - 1, D.JUMP_PAD);
+  b.rect(417, G - 6, 424, G, D.GROUND);
+  b.ground(424, 470, G - 8);
+  b.set(428, G - 9, D.CHECKPOINT);
+  b.set(434, G - 9, D.SPIKE_UP);
+  b.rect(446, 3, 466, G - 12, D.GROUND); // second crawl tunnel
+  b.set(456, G - 9, D.SPIKE_UP);
+  b.ground(474, 477, G - 6); // stepping stones under a spiked ceiling
+  b.ground(481, 484, G - 4);
+  b.rect(472, 3, 494, 6, D.GROUND);
+  b.row(472, 494, 6, D.SPIKE_DOWN);
+  b.ground(488, 520, G - 2);
+  b.set(490, G - 3, D.CHECKPOINT);
+  b.set(498, G - 3, D.SPIKE_UP);
+  b.set(502, G - 3, D.SPIKE_UP);
+  b.row(508, 518, G - 3, D.SPIKE_UP);
+  b.row(509, 517, G - 5, D.PLATFORM);
+  b.ground(520, 540, G);
+  b.rect(526, 3, 536, 13, D.GROUND);
+  b.set(531, G - 1, D.SPIKE_UP);
+  b.set(532, G - 1, D.SPIKE_UP);
+  b.ground(544, 620, G - 2); // final run
+  b.set(546, G - 3, D.CHECKPOINT);
+  b.set(552, G - 3, D.SPIKE_UP);
+  b.rect(558, G - 5, 560, G - 2, D.BLOCK);
+  b.set(565, G - 3, D.SPIKE_UP);
+  b.set(566, G - 3, D.SPIKE_UP);
+  b.set(570, G - 3, D.SPIKE_UP);
+  b.set(577, G - 3, D.SPIKE_UP);
+  b.set(582, G - 3, D.SPIKE_UP);
+  b.finish(592, G - 2);
   b.decorate([D.DECO_MUSHROOM, D.DECO_CRYSTAL, D.DECO_ROCK, D.DECO_MUSHROOM], 3, 5);
   return b.build();
 }
@@ -274,7 +365,7 @@ function map3(): MapData {
 
 function map4(): MapData {
   // 얼음 협곡 — jump pads and vertical play.
-  const b = new Builder(360, 30);
+  const b = new Builder(615, 30);
   const G = 25;
   b.ground(0, 16, G);
   b.set(3, G - 1, D.START);
@@ -336,22 +427,62 @@ function map4(): MapData {
   b.ground(300, 316, G - 8);
   b.set(304, G - 9, D.CHECKPOINT);
   b.set(310, G - 9, D.SPIKE_UP);
-  b.ground(320, 360, G - 6); // final run
+  b.ground(320, 338, G - 6);
   b.set(326, G - 7, D.SPIKE_UP);
   b.set(332, G - 7, D.SPIKE_UP);
-  b.set(336, G - 7, D.SPIKE_UP);
-  b.finish(342, G - 6);
+  // --- glacier: pad launch, a platform ladder to the summit, pillars down and a triple-pad wall
+  b.ground(342, 350, G - 2);
+  b.ground(350, 362, G);
+  b.set(358, G - 1, D.JUMP_PAD);
+  b.ground(364, 380, G - 7);
+  b.set(366, G - 8, D.CHECKPOINT);
+  b.set(372, G - 8, D.SPIKE_UP);
+  b.set(373, G - 8, D.SPIKE_UP);
+  b.ground(380, 402, G - 4);
+  b.row(382, 402, G - 5, D.SPIKE_UP);
+  b.row(382, 387, G - 7, D.PLATFORM);
+  b.row(390, 395, G - 9, D.PLATFORM);
+  b.row(398, 402, G - 11, D.PLATFORM);
+  b.ground(405, 420, G - 13); // summit
+  b.set(407, G - 14, D.CHECKPOINT);
+  b.set(413, G - 14, D.SPIKE_UP);
+  b.set(414, G - 14, D.SPIKE_UP);
+  b.ground(424, 428, G - 10); // ice pillars down
+  b.ground(432, 436, G - 7);
+  b.ground(440, 444, G - 4);
+  b.ground(448, 470, G);
+  b.set(452, G - 1, D.JUMP_PAD);
+  b.rect(455, G - 9, 456, G, D.BLOCK);
+  b.set(458, G - 1, D.JUMP_PAD);
+  b.rect(461, G - 7, 462, G, D.BLOCK);
+  b.set(464, G - 1, D.JUMP_PAD);
+  b.ground(470, 486, G - 8);
+  b.set(472, G - 9, D.CHECKPOINT);
+  b.set(478, G - 9, D.SPIKE_UP);
+  b.ground(490, 500, G - 10);
+  b.ground(504, 520, G - 12); // ridge
+  b.set(506, G - 13, D.CHECKPOINT);
+  b.set(512, G - 13, D.SPIKE_UP);
+  b.set(516, G - 13, D.SPIKE_UP);
+  b.ground(524, 530, G - 9);
+  b.ground(534, 540, G - 6);
+  b.ground(544, 615, G - 4); // final run
+  b.set(552, G - 5, D.SPIKE_UP);
+  b.set(558, G - 5, D.SPIKE_UP);
+  b.set(562, G - 5, D.SPIKE_UP);
+  b.set(572, G - 5, D.SPIKE_UP);
+  b.finish(582, G - 4);
   b.decorate([D.DECO_CRYSTAL, D.DECO_ROCK, D.DECO_GRASS], 4, 9);
   return b.build();
 }
 
 function map5(): MapData {
   // 공장 라인 — precise jumps, spikes, conveyor-like movers.
-  const b = new Builder(370, 26);
+  const b = new Builder(600, 26);
   const G = 21;
   b.ground(0, 16, G);
   b.set(3, G - 1, D.START);
-  b.rect(0, 0, 370, 2, D.BLOCK);
+  b.rect(0, 0, 600, 2, D.BLOCK);
   b.ground(20, 26, G - 2, D.BLOCK);
   b.ground(30, 36, G - 4, D.BLOCK);
   b.ground(40, 46, G - 2, D.BLOCK);
@@ -403,12 +534,49 @@ function map5(): MapData {
   b.row(296, 300, G - 10, D.SPIKE_DOWN);
   b.ground(300, 312, G - 5, D.BLOCK);
   b.mover(313, G - 5, 3, 'x', 6, 5);
-  b.ground(325, 370, G - 2); // final run
+  b.ground(325, 346, G - 2);
   b.set(330, G - 3, D.SPIKE_UP);
   b.set(331, G - 3, D.SPIKE_UP);
   b.rect(336, G - 5, 338, G - 2, D.BLOCK);
-  b.set(342, G - 3, D.SPIKE_UP);
-  b.finish(350, G - 2);
+  // --- night shift: ferry, freight lift, a long catwalk under the press, crate steps and a last ferry
+  b.mover(348, G - 2, 3, 'x', 6, 3);
+  b.ground(360, 372, G - 4, D.BLOCK);
+  b.set(362, G - 5, D.CHECKPOINT);
+  b.set(368, G - 5, D.SPIKE_UP);
+  b.mover(374, G - 4, 3, 'y', -6, 2); // freight lift
+  b.ground(379, 392, G - 10, D.BLOCK);
+  b.set(381, G - 11, D.CHECKPOINT);
+  b.set(386, G - 11, D.SPIKE_UP);
+  b.ground(396, 400, G - 7, D.BLOCK);
+  b.ground(404, 408, G - 4, D.BLOCK);
+  b.ground(412, 430, G);
+  b.row(412, 430, G - 1, D.SPIKE_UP);
+  b.row(412, 429, G - 4, D.PLATFORM);
+  b.rect(418, 2, 424, 9, D.BLOCK);
+  b.row(418, 424, 9, D.SPIKE_DOWN);
+  b.ground(430, 442, G - 3);
+  b.set(432, G - 4, D.CHECKPOINT);
+  b.mover(443, G - 3, 3, 'x', 7, 3);
+  b.ground(456, 470, G - 5, D.BLOCK);
+  b.set(462, G - 6, D.SPIKE_UP);
+  b.set(463, G - 6, D.SPIKE_UP);
+  b.ground(474, 478, G - 7, D.BLOCK);
+  b.ground(482, 486, G - 9, D.BLOCK);
+  b.ground(490, 504, G - 6);
+  b.set(492, G - 7, D.CHECKPOINT);
+  b.set(498, G - 7, D.SPIKE_UP);
+  b.rect(505, 2, 509, G - 13, D.BLOCK);
+  b.row(505, 509, G - 13, D.SPIKE_DOWN);
+  b.ground(509, 522, G - 6, D.BLOCK);
+  b.mover(523, G - 6, 3, 'x', 6, 4);
+  b.ground(535, 600, G - 2); // final run
+  b.set(537, G - 3, D.CHECKPOINT);
+  b.set(542, G - 3, D.SPIKE_UP);
+  b.set(543, G - 3, D.SPIKE_UP);
+  b.rect(548, G - 5, 550, G - 2, D.BLOCK);
+  b.set(556, G - 3, D.SPIKE_UP);
+  b.set(562, G - 3, D.SPIKE_UP);
+  b.finish(572, G - 2);
   for (let x = 0; x < b.w; x++) {
     let open = true;
     for (let y = 2; y < 26; y++) if (b.t[y * b.w + x] !== D.EMPTY) { open = false; break; }
@@ -420,7 +588,7 @@ function map5(): MapData {
 
 function map6(): MapData {
   // 별빛 질주 — double jump enabled, floaty islands.
-  const b = new Builder(350, 26);
+  const b = new Builder(610, 26);
   const G = 21;
   b.ground(0, 16, G);
   b.set(3, G - 1, D.START);
@@ -465,19 +633,53 @@ function map6(): MapData {
   b.ground(280, 286, G - 5);
   b.set(285, G - 6, D.SPIKE_UP);
   b.ground(292, 298, G - 8);
-  b.ground(304, 350, G - 6); // final run
+  b.ground(304, 322, G - 6);
   b.set(306, G - 7, D.CHECKPOINT);
   b.set(314, G - 7, D.SPIKE_UP);
-  b.set(320, G - 7, D.SPIKE_UP);
-  b.set(325, G - 7, D.SPIKE_UP);
-  b.finish(332, G - 6);
+  // --- milky way: a long island chain (same 5-7 tile gaps), a pad launch and a dip back down
+  b.ground(328, 334, G - 9);
+  b.ground(340, 346, G - 12);
+  b.set(345, G - 13, D.SPIKE_UP);
+  b.ground(352, 358, G - 8);
+  b.set(354, G - 9, D.CHECKPOINT);
+  b.ground(364, 368, G - 11);
+  b.ground(374, 388, G - 7);
+  b.set(379, G - 8, D.SPIKE_UP);
+  b.set(384, G - 8, D.SPIKE_UP);
+  b.ground(394, 398, G - 4);
+  b.set(396, G - 5, D.JUMP_PAD);
+  b.ground(403, 415, G - 11);
+  b.set(405, G - 12, D.CHECKPOINT);
+  b.set(410, G - 12, D.SPIKE_UP);
+  b.ground(421, 425, G - 13);
+  b.ground(431, 437, G - 9);
+  b.ground(443, 449, G - 6);
+  b.set(448, G - 7, D.SPIKE_UP);
+  b.ground(455, 459, G - 10);
+  b.ground(465, 481, G - 7);
+  b.set(467, G - 8, D.CHECKPOINT);
+  b.set(472, G - 8, D.SPIKE_UP);
+  b.set(477, G - 8, D.SPIKE_UP);
+  b.ground(487, 491, G - 10);
+  b.ground(497, 503, G - 6);
+  b.ground(509, 513, G - 9);
+  b.ground(519, 525, G - 5);
+  b.set(524, G - 6, D.SPIKE_UP);
+  b.ground(531, 537, G - 8);
+  b.ground(543, 610, G - 6); // final run
+  b.set(545, G - 7, D.CHECKPOINT);
+  b.set(553, G - 7, D.SPIKE_UP);
+  b.set(559, G - 7, D.SPIKE_UP);
+  b.set(564, G - 7, D.SPIKE_UP);
+  b.set(572, G - 7, D.SPIKE_UP);
+  b.finish(582, G - 6);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_LAMP, D.DECO_BUSH], 3, 21);
   return b.build();
 }
 
 function map7(): MapData {
-  // 8인 난투 — short sprint for quick rounds.
-  const b = new Builder(230, 22);
+  // 8인 난투 — wide, simple lanes for big pack races.
+  const b = new Builder(600, 22);
   const G = 18;
   b.ground(0, 20, G);
   b.set(3, G - 1, D.START);
@@ -509,17 +711,83 @@ function map7(): MapData {
   b.ground(154, 172, G - 3);
   b.set(162, G - 4, D.SPIKE_UP);
   b.set(163, G - 4, D.SPIKE_UP);
-  b.ground(176, 230, G); // final sprint
+  b.ground(176, 206, G);
   b.rect(181, G - 2, 183, G, D.BLOCK);
   b.set(188, G - 1, D.SPIKE_UP);
   b.set(189, G - 1, D.SPIKE_UP);
   b.set(195, G - 1, D.SPIKE_UP);
-  b.set(202, G - 1, D.SPIKE_UP);
-  b.finish(212, G);
+  // --- third lap: hills, a platform hop, a pad wall, islands and wide lanes for the pack
+  b.ground(210, 224, G - 2);
+  b.set(212, G - 3, D.CHECKPOINT);
+  b.set(218, G - 3, D.SPIKE_UP);
+  b.set(219, G - 3, D.SPIKE_UP);
+  b.ground(228, 240, G - 4);
+  b.ground(244, 296, G - 1);
+  b.set(248, G - 2, D.SPIKE_UP);
+  b.row(256, 272, G - 2, D.SPIKE_UP);
+  b.row(255, 263, G - 3, D.PLATFORM);
+  b.row(266, 273, G - 3, D.PLATFORM);
+  b.set(282, G - 2, D.CHECKPOINT);
+  b.set(290, G - 2, D.JUMP_PAD);
+  b.rect(293, G - 7, 295, G - 1, D.BLOCK);
+  b.ground(295, 312, G - 4);
+  b.set(302, G - 5, D.SPIKE_UP);
+  b.set(303, G - 5, D.SPIKE_UP);
+  b.set(308, G - 5, D.SPIKE_UP);
+  b.ground(316, 330, G - 2);
+  b.ground(334, 350, G);
+  b.set(336, G - 1, D.CHECKPOINT);
+  b.rect(342, G - 3, 344, G, D.BLOCK);
+  b.set(347, G - 1, D.SPIKE_UP);
+  b.ground(354, 360, G - 2); // islands
+  b.ground(364, 370, G - 3);
+  b.ground(374, 380, G - 1);
+  b.ground(384, 420, G); // wide lane
+  b.set(386, G - 1, D.CHECKPOINT);
+  b.rect(392, G - 2, 394, G, D.BLOCK);
+  b.set(400, G - 1, D.SPIKE_UP);
+  b.set(401, G - 1, D.SPIKE_UP);
+  b.rect(408, G - 3, 410, G, D.BLOCK);
+  b.set(415, G - 1, D.SPIKE_UP);
+  b.ground(423, 440, G - 3);
+  b.set(425, G - 4, D.CHECKPOINT);
+  b.set(432, G - 4, D.SPIKE_UP);
+  b.ground(444, 452, G);
+  b.set(449, G - 1, D.JUMP_PAD);
+  b.ground(455, 470, G - 7);
+  b.set(461, G - 8, D.SPIKE_UP);
+  b.ground(474, 488, G - 4);
+  b.set(480, G - 5, D.SPIKE_UP);
+  b.set(481, G - 5, D.SPIKE_UP);
+  b.ground(492, 504, G - 1);
+  b.set(494, G - 2, D.CHECKPOINT);
+  b.ground(508, 600, G); // final sprint
+  b.rect(513, G - 2, 515, G, D.BLOCK);
+  b.set(520, G - 1, D.SPIKE_UP);
+  b.set(521, G - 1, D.SPIKE_UP);
+  b.set(527, G - 1, D.SPIKE_UP);
+  b.set(534, G - 1, D.SPIKE_UP);
+  b.set(544, G - 1, D.SPIKE_UP);
+  b.set(556, G - 1, D.SPIKE_UP);
+  b.finish(586, G);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_BUSH], 3, 4);
   return b.build();
 }
 
+
+/**
+ * Climbing tower: a steep stack of one-way platforms (each 3 rows above and 2 tiles right of
+ * the previous one) in front of a tall wall that can only be passed over the top.
+ * Lays its own floor from x-2; returns the x just after the wall.
+ */
+function tower(b: Builder, x: number, base: number, n: number, plat: number = D.PLATFORM): number {
+  b.ground(x - 2, x + 2 * n + 2, base);
+  for (let i = 1; i <= n; i++) b.row(x + 2 * (i - 1), x + 2 * (i - 1) + 4, base - 3 * i, plat);
+  const wx = x + 2 * n + 2;
+  b.rect(wx, base - 3 * n, wx + 2, base, D.BLOCK);
+  b.ground(wx, wx + 2, base, D.BLOCK);
+  return wx + 2;
+}
 
 /** Spikes on the bottom row under every fully open column (visual "lava" for pits). */
 function pitSpikes(b: Builder, from = 0) {
@@ -532,7 +800,7 @@ function pitSpikes(b: Builder, from = 0) {
 
 function map8(): MapData {
   // 러시 입문 — RUSH dash tutorial: cracked walls, dash gaps, boost panel, orb chain, conveyors.
-  const b = new Builder(400, 24);
+  const b = new Builder(940, 24);
   const G = 19;
   b.ground(0, 26, G);
   b.set(3, G - 1, D.START);
@@ -589,12 +857,80 @@ function map8(): MapData {
   b.set(316, G - 1, D.SPIKE_UP);
   b.set(324, G - 1, D.SPIKE_UP);
   b.set(330, G - 1, D.BOOST_R);
-  b.ground(348, 400, G);
+  b.ground(348, 380, G);
   b.set(350, G - 1, D.CHECKPOINT);
   b.rect(360, G - 7, 362, G, D.CRACKED);
   b.set(370, G - 1, D.SPIKE_UP);
-  b.set(376, G - 1, D.SPIKE_UP);
-  b.finish(384, G);
+  // --- graduation course: hill climb, a dash off the summit, a 3-orb chain, doors and walls
+  b.ground(384, 394, G - 2);
+  b.ground(397, 404, G - 4);
+  b.ground(407, 414, G - 6);
+  b.ground(417, 430, G - 8); // summit
+  b.set(419, G - 9, D.CHECKPOINT);
+  b.rect(424, G - 15, 426, G - 8, D.CRACKED);
+  b.ground(441, 480, G - 5); // dash gap down
+  b.set(446, G - 6, D.SPIKE_UP);
+  b.set(449, G - 6, D.CHECKPOINT);
+  b.row(452, 470, G - 5, D.CONVEYOR_L);
+  b.set(458, G - 6, D.SPIKE_UP);
+  b.set(465, G - 6, D.SPIKE_UP);
+  b.set(489, G - 8, D.DASH_ORB); // 3-orb chain
+  b.set(498, G - 8, D.DASH_ORB);
+  b.set(507, G - 8, D.DASH_ORB);
+  b.ground(515, 560, G - 5);
+  b.set(517, G - 6, D.CHECKPOINT);
+  b.rect(526, 0, 528, G - 7, D.BLOCK); // low door
+  b.rect(526, G - 7, 528, G - 5, D.CRACKED);
+  b.row(532, 542, G - 5, D.CONVEYOR_R);
+  b.set(537, G - 6, D.SPIKE_UP);
+  b.rect(550, G - 12, 552, G - 5, D.CRACKED);
+  b.set(556, G - 6, D.BOOST_R);
+  b.ground(572, 590, G - 3); // boost long jump down
+  b.set(574, G - 4, D.CHECKPOINT);
+  b.set(582, G - 4, D.SPIKE_UP);
+  b.set(583, G - 4, D.SPIKE_UP);
+  b.ground(594, 630, G);
+  b.set(596, G - 1, D.CHECKPOINT);
+  b.rect(605, G - 2, 607, G, D.BLOCK);
+  b.rect(611, G - 4, 613, G, D.BLOCK);
+  b.set(620, G - 1, D.SPIKE_UP);
+  b.ground(641, 660, G); // dash gap
+  b.set(643, G - 1, D.CHECKPOINT);
+  b.rect(650, G - 7, 652, G, D.CRACKED);
+  b.ground(664, 670, G - 2); // islands
+  b.ground(674, 680, G - 4);
+  b.ground(684, 690, G - 2);
+  b.ground(694, 716, G);
+  b.set(696, G - 1, D.CHECKPOINT);
+  // lift walls: too tall to jump or dash past, ride the lift to the top
+  b.mover(713, G - 1, 3, 'y', -11, 2);
+  b.ground(716, 730, G - 12, D.BLOCK);
+  b.set(718, G - 13, D.CHECKPOINT);
+  b.rect(724, G - 18, 726, G - 12, D.CRACKED);
+  b.ground(734, 776, G);
+  b.set(736, G - 1, D.CHECKPOINT);
+  b.row(740, 750, G, D.CONVEYOR_L);
+  b.set(745, G - 1, D.SPIKE_UP);
+  b.set(756, G - 1, D.SPIKE_UP);
+  b.rect(764, G - 7, 766, G, D.CRACKED);
+  b.mover(773, G - 1, 3, 'y', -11, 2);
+  b.ground(776, 792, G - 12, D.BLOCK);
+  b.set(778, G - 13, D.CHECKPOINT);
+  b.set(785, G - 13, D.SPIKE_UP);
+  b.ground(796, 812, G);
+  b.set(798, G - 1, D.SPIKE_UP);
+  b.ground(823, 840, G); // dash gap
+  b.set(825, G - 1, D.CHECKPOINT);
+  b.mover(837, G - 1, 3, 'y', -11, 2);
+  b.ground(840, 852, G - 12, D.BLOCK);
+  b.rect(846, G - 18, 848, G - 12, D.CRACKED);
+  b.ground(856, 940, G); // final run
+  b.set(858, G - 1, D.CHECKPOINT);
+  b.row(864, 872, G, D.CONVEYOR_L);
+  b.set(868, G - 1, D.SPIKE_UP);
+  b.set(880, G - 1, D.SPIKE_UP);
+  b.set(888, G - 1, D.SPIKE_UP);
+  b.finish(904, G);
   pitSpikes(b);
   b.decorate([D.DECO_GRASS, D.DECO_FLOWER, D.DECO_GRASS, D.DECO_BUSH], 3, 31);
   return b.build();
@@ -602,9 +938,9 @@ function map8(): MapData {
 
 function map9(): MapData {
   // 스위치 공장 — ON/OFF switches, colour blocks, beat blocks and conveyors.
-  const b = new Builder(340, 26);
+  const b = new Builder(600, 26);
   const G = 21;
-  b.rect(0, 0, 340, 2, D.BLOCK); // ceiling
+  b.rect(0, 0, 600, 2, D.BLOCK); // ceiling
   b.ground(0, 22, G);
   b.set(3, G - 1, D.START);
   b.set(12, G - 4, D.SWITCH); // bonk it: red -> blue
@@ -660,7 +996,7 @@ function map9(): MapData {
   b.set(252, G - 9, D.SWITCH); // bonk it: red -> blue
   b.rect(258, 2, 260, G - 5, D.SW_RED);
   b.row(260, 272, G - 5, D.SW_BLUE); // blue bridge
-  b.ground(272, 340, G - 5);
+  b.ground(272, 363, G - 5);
   b.set(274, G - 6, D.CHECKPOINT);
   b.row(278, 288, G - 5, D.CONVEYOR_L);
   b.set(283, G - 6, D.SPIKE_UP);
@@ -668,7 +1004,43 @@ function map9(): MapData {
   b.set(294, G - 6, D.SPIKE_UP);
   b.row(306, 312, G - 6, D.SPIKE_UP);
   b.row(305, 313, G - 8, D.SW_BLUE);
-  b.finish(324, G - 5);
+  // --- top floor: beat doors, a red staircase to the gantry, the switch again and the long way down
+  b.set(316, G - 6, D.CHECKPOINT);
+  b.rect(320, 2, 321, G - 5, D.BEAT_A); // beat door
+  b.rect(334, 2, 335, G - 5, D.BEAT_B);
+  b.row(340, 350, G - 5, D.CONVEYOR_L);
+  b.set(345, G - 6, D.SPIKE_UP);
+  b.set(354, G - 6, D.CHECKPOINT);
+  b.set(360, G - 6, D.SWITCH); // land on it: blue -> red
+  b.row(365, 369, G - 7, D.SW_RED); // red staircase
+  b.row(372, 376, G - 9, D.SW_RED);
+  b.ground(379, 394, G - 11); // gantry
+  b.set(381, G - 12, D.CHECKPOINT);
+  b.set(386, G - 15, D.SWITCH); // bonk it: red -> blue
+  b.rect(392, 2, 394, G - 11, D.SW_RED);
+  b.row(394, 406, G - 11, D.SW_BLUE);
+  b.ground(406, 414, G - 11);
+  b.ground(418, 424, G - 8);
+  b.ground(428, 476, G - 5);
+  b.set(430, G - 6, D.CHECKPOINT);
+  b.row(436, 446, G - 5, D.CONVEYOR_R);
+  b.set(441, G - 6, D.SPIKE_UP);
+  b.row(452, 462, G - 5, D.CONVEYOR_L);
+  b.set(457, G - 6, D.SPIKE_UP);
+  b.rect(470, 2, 471, G - 5, D.BEAT_A);
+  b.ground(480, 486, G - 3, D.BLOCK);
+  b.ground(490, 496, G - 1, D.BLOCK);
+  b.ground(500, 600, G); // ground floor, final run
+  b.set(502, G - 1, D.CHECKPOINT);
+  b.row(508, 514, G - 1, D.SPIKE_UP);
+  b.row(507, 515, G - 3, D.SW_BLUE);
+  b.row(520, 528, G, D.CONVEYOR_L);
+  b.set(524, G - 1, D.SPIKE_UP);
+  b.rect(536, 2, 537, G, D.BEAT_B);
+  b.set(548, G - 1, D.SPIKE_UP);
+  b.set(556, G - 1, D.SPIKE_UP);
+  b.set(566, G - 1, D.SPIKE_UP);
+  b.finish(582, G);
   pitSpikes(b, 2);
   b.decorate([D.DECO_LAMP, D.DECO_ROCK, D.DECO_SIGN], 5, 17);
   return b.build();
@@ -676,9 +1048,9 @@ function map9(): MapData {
 
 function map10(): MapData {
   // 포털 동굴 — crumbling bridges and portal shortcuts through solid rock.
-  const b = new Builder(380, 26);
+  const b = new Builder(700, 26);
   const G = 21;
-  b.rect(0, 0, 380, 3, D.GROUND); // ceiling
+  b.rect(0, 0, 700, 3, D.GROUND); // ceiling
   b.ground(0, 20, G);
   b.set(3, G - 1, D.START);
   b.row(20, 34, G, D.CRUMBLE); // keep running!
@@ -745,11 +1117,52 @@ function map10(): MapData {
   b.set(322, G - 1, D.PORTAL_B);
   b.row(336, 350, G, D.CRUMBLE);
   b.row(340, 346, 3, D.SPIKE_DOWN);
-  b.ground(350, 380, G); // final run
+  b.ground(350, 372, G);
   b.set(356, G - 1, D.SPIKE_UP);
-  b.set(361, G - 1, D.SPIKE_UP);
   b.set(362, G - 1, D.SPIKE_UP);
-  b.finish(368, G);
+  // --- the lower galleries: a crumbling climb, a ledge run, two more portal tunnels
+  b.row(376, 380, G - 2, D.CRUMBLE);
+  b.row(383, 387, G - 4, D.CRUMBLE);
+  b.row(390, 394, G - 6, D.CRUMBLE);
+  b.row(397, 401, G - 8, D.CRUMBLE);
+  b.ground(404, 428, G - 10);
+  b.set(406, G - 11, D.CHECKPOINT);
+  b.set(416, G - 11, D.SPIKE_UP);
+  b.row(428, 444, G - 10, D.CRUMBLE); // keep running!
+  b.ground(444, 452, G - 10);
+  b.row(455, 458, G - 7, D.CRUMBLE);
+  b.row(461, 464, G - 4, D.CRUMBLE);
+  b.row(467, 470, G - 1, D.CRUMBLE);
+  b.ground(473, 516, G);
+  b.set(475, G - 1, D.CHECKPOINT);
+  b.set(481, G - 1, D.SPIKE_UP);
+  b.set(486, G - 1, D.PORTAL_B);
+  b.rect(488, 3, 494, G, D.GROUND);
+  b.set(496, G - 1, D.PORTAL_B);
+  b.set(504, G - 1, D.SPIKE_UP);
+  b.set(505, G - 1, D.SPIKE_UP);
+  b.row(516, 532, G, D.CRUMBLE);
+  b.row(520, 528, 3, D.SPIKE_DOWN);
+  b.ground(532, 580, G);
+  b.set(534, G - 1, D.CHECKPOINT);
+  b.set(546, G - 1, D.PORTAL_A);
+  b.rect(548, 3, 556, G, D.GROUND);
+  b.set(558, G - 1, D.PORTAL_A);
+  b.set(568, G - 1, D.SPIKE_UP);
+  b.row(584, 588, G - 2, D.CRUMBLE);
+  b.row(591, 595, G - 4, D.CRUMBLE);
+  b.ground(598, 610, G - 6);
+  b.set(600, G - 7, D.CHECKPOINT);
+  b.set(605, G - 7, D.SPIKE_UP);
+  b.row(613, 617, G - 4, D.CRUMBLE);
+  b.row(620, 624, G - 2, D.CRUMBLE);
+  b.ground(627, 700, G); // final run
+  b.set(633, G - 1, D.SPIKE_UP);
+  b.set(638, G - 1, D.SPIKE_UP);
+  b.set(639, G - 1, D.SPIKE_UP);
+  b.set(648, G - 1, D.SPIKE_UP);
+  b.set(658, G - 1, D.SPIKE_UP);
+  b.finish(676, G);
   pitSpikes(b, 3);
   b.decorate([D.DECO_MUSHROOM, D.DECO_CRYSTAL, D.DECO_ROCK], 3, 29);
   return b.build();
@@ -757,7 +1170,7 @@ function map10(): MapData {
 
 function map11(): MapData {
   // 러시 아워 — hard mixed course: every gimmick, one dash charge, no mercy.
-  const b = new Builder(480, 26);
+  const b = new Builder(960, 26);
   const G = 21;
   b.ground(0, 18, G);
   b.set(3, G - 1, D.START);
@@ -834,11 +1247,77 @@ function map11(): MapData {
   b.set(405, G - 5, D.CHECKPOINT);
   b.set(412, G - 5, D.SPIKE_UP);
   b.row(420, 432, G - 4, D.CRUMBLE); // keep running!
-  b.ground(432, 480, G - 4); // final run
+  b.ground(432, 450, G - 4);
   b.set(440, G - 5, D.SPIKE_UP);
   b.set(441, G - 5, D.SPIKE_UP);
-  b.set(448, G - 5, D.SPIKE_UP);
-  b.finish(456, G - 4);
+  // --- third loop: beat stairs to the roof, lifts up the furnace walls, and the long way home
+  b.row(453, 457, G - 6, D.BEAT_A); // beat stairs
+  b.row(460, 464, G - 8, D.BEAT_B);
+  b.ground(467, 490, G - 10);
+  b.set(469, G - 11, D.CHECKPOINT);
+  b.set(482, G - 14, D.SWITCH); // bonk it: red -> blue
+  b.rect(488, 0, 490, G - 10, D.SW_RED);
+  b.row(490, 504, G - 10, D.SW_BLUE);
+  b.ground(504, 512, G - 10);
+  b.row(515, 519, G - 7, D.CRUMBLE); // crumbling stairs down
+  b.row(522, 526, G - 4, D.CRUMBLE);
+  b.row(529, 533, G - 2, D.CRUMBLE);
+  b.ground(536, 570, G - 1);
+  b.set(538, G - 2, D.CHECKPOINT);
+  b.row(544, 554, G - 1, D.CONVEYOR_L);
+  b.set(549, G - 2, D.SPIKE_UP);
+  b.rect(558, G - 8, 560, G - 1, D.CRACKED);
+  b.set(576, G - 4, D.DASH_ORB); // orb + dash under a spike ceiling
+  b.row(572, 584, G - 8, D.SPIKE_DOWN);
+  b.rect(572, 0, 584, G - 8, D.GROUND);
+  b.ground(588, 608, G - 1);
+  b.set(590, G - 2, D.CHECKPOINT);
+  b.set(600, G - 2, D.PORTAL_B); // purple pair #2 (same row, right of pair #1's exit)
+  b.rect(606, 0, 608, G - 1, D.GROUND);
+  b.ground(618, 646, G - 1);
+  b.set(620, G - 2, D.PORTAL_B);
+  b.set(630, G - 2, D.SPIKE_UP);
+  b.mover(643, G - 2, 3, 'y', -10, 2); // furnace lift: ride it up the wall
+  b.ground(646, 662, G - 12, D.BLOCK);
+  b.set(648, G - 13, D.CHECKPOINT);
+  b.set(654, G - 13, D.SPIKE_UP);
+  b.ground(666, 676, G - 1);
+  b.set(672, G - 2, D.SWITCH); // land on it: blue -> red
+  b.row(676, 688, G - 1, D.SW_RED);
+  b.row(676, 688, G - 5, D.SW_BLUE);
+  b.ground(688, 712, G - 1);
+  b.set(690, G - 2, D.CHECKPOINT);
+  b.rect(696, 0, 697, G - 1, D.BEAT_B); // beat doors
+  b.rect(704, 0, 705, G - 1, D.BEAT_A);
+  b.set(708, G - 2, D.BOOST_R);
+  b.ground(725, 760, G - 3); // boost long jump
+  b.set(727, G - 4, D.CHECKPOINT);
+  b.rect(736, G - 9, 738, G - 3, D.CRACKED);
+  b.set(744, G - 4, D.SPIKE_UP);
+  b.set(745, G - 4, D.SPIKE_UP);
+  b.mover(757, G - 4, 3, 'y', -10, 2); // second furnace lift
+  b.ground(760, 774, G - 14, D.BLOCK);
+  b.set(762, G - 15, D.CHECKPOINT);
+  b.set(768, G - 15, D.SPIKE_UP);
+  b.ground(778, 792, G - 4);
+  b.set(780, G - 5, D.CHECKPOINT);
+  b.ground(803, 830, G - 4); // dash-jump gap
+  b.set(805, G - 5, D.CHECKPOINT);
+  b.row(830, 842, G - 4, D.CRUMBLE); // keep running!
+  b.ground(842, 862, G - 4);
+  b.set(844, G - 5, D.CHECKPOINT);
+  b.rect(850, 0, 851, G - 4, D.BEAT_B); // beat door
+  b.mover(859, G - 5, 3, 'y', -10, 2); // last furnace lift
+  b.ground(862, 876, G - 15, D.BLOCK);
+  b.set(864, G - 16, D.CHECKPOINT);
+  b.rect(870, 0, 872, G - 15, D.CRACKED);
+  b.ground(880, 960, G - 4); // final run
+  b.set(888, G - 5, D.SPIKE_UP);
+  b.set(889, G - 5, D.SPIKE_UP);
+  b.set(896, G - 5, D.SPIKE_UP);
+  b.rect(904, 0, 905, G - 4, D.BEAT_A); // last beat door
+  b.set(915, G - 5, D.SPIKE_UP);
+  b.finish(930, G - 4);
   pitSpikes(b);
   b.decorate([D.DECO_ROCK, D.DECO_CRYSTAL], 4, 41);
   return b.build();
@@ -846,7 +1325,7 @@ function map11(): MapData {
 
 export const OFFICIAL_MAPS: OfficialMap[] = [
   { id: 'off-first-dash', settings: { name: '첫 질주', description: '기본 조작을 익히기 좋은 초원 코스. 점프 발판과 체크포인트를 경험해 보세요.', difficulty: 1, theme: 'meadow', bgm: 'breeze', airJumps: 0, dashes: 0 }, data: map1() },
-  { id: 'off-brawl-8', settings: { name: '8인 난투', description: '짧고 굵은 스프린트. 빠르게 한 판 붙고 싶을 때.', difficulty: 1, theme: 'meadow', bgm: 'rush', airJumps: 0, dashes: 0 }, data: map7() },
+  { id: 'off-brawl-8', settings: { name: '8인 난투', description: '8명이 한꺼번에 달리는 넓은 초원 난투 코스. 추월과 역전이 끊이지 않아요.', difficulty: 1, theme: 'meadow', bgm: 'rush', airJumps: 0, dashes: 0 }, data: map7() },
   { id: 'off-mushroom-cave', settings: { name: '버섯 동굴', description: '낮은 천장과 매달린 가시를 조심하세요. 발판 위로 뛰어오르는 루트가 핵심.', difficulty: 2, theme: 'cave', bgm: 'twilight', airJumps: 0, dashes: 0 }, data: map2() },
   { id: 'off-starlight', settings: { name: '별빛 질주', description: '공중 점프가 허용되는 밤하늘 코스. 떠 있는 섬을 건너 결승선까지.', difficulty: 2, theme: 'night', bgm: 'twilight', airJumps: 1, dashes: 0 }, data: map6() },
   { id: 'off-lava-steps', settings: { name: '용암 계단', description: '움직이는 발판의 타이밍을 읽어야 하는 화산 코스.', difficulty: 3, theme: 'volcano', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map3() },

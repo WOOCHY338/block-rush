@@ -706,15 +706,26 @@ export class SupabaseBackend implements Backend {
   async register(nickname: string) {
     const n = sanitizeNickname(nickname);
     if (!n) throw new ApiError('닉네임은 2~12자로 입력해 주세요.');
-    if (!this.uid) {
+    const guest = async () => {
       const r = await this.sb.auth.signInAnonymously();
       if (r.error || !r.data.user) throw koreanError(r.error ?? null, '계정을 만들지 못했어요.');
       this.accessToken = r.data.session?.access_token ?? null;
       this.authUser = r.data.user;
       this.setUser(r.data.user.id);
+    };
+    if (!this.uid) await guest();
+    let p = newProfile(this.uid!, n, Date.now(), Math.floor(Math.random() * 4));
+    let r = await this.sb.rpc('save_profile', this.body(p));
+    if (r.error?.code === '23503') {
+      // This browser still holds a session of an account that was deleted on the server: drop it and start over.
+      const google = this.authInfo().kind === 'google';
+      await this.sb.auth.signOut({ scope: 'local' });
+      this.uid = null; this.authUser = null;
+      if (google) throw new ApiError('로그인 정보가 만료됐어요. 새로고침한 뒤 다시 로그인해 주세요.');
+      await guest();
+      p = newProfile(this.uid!, n, Date.now(), Math.floor(Math.random() * 4));
+      r = await this.sb.rpc('save_profile', this.body(p));
     }
-    const p = newProfile(this.uid!, n, Date.now(), Math.floor(Math.random() * 4));
-    const r = await this.sb.rpc('save_profile', this.body(p));
     if (r.error) throw koreanError(r.error, '계정을 만들지 못했어요.');
     this.profile = p;
     this.fetchedAt = Date.now();

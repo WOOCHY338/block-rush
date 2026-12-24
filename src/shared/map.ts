@@ -30,6 +30,14 @@ export interface MapSettings {
 }
 
 export const MAP_LIMITS = { minW: 20, maxW: 600, minH: 12, maxH: 80, maxMovers: 120 };
+/** Bundled official maps may be wider than user maps (they never go through the DB size check). */
+export const OFFICIAL_MAX_W = 1000;
+const officialTiles = new Set<string>();
+/** Called by officialMaps.ts: lets validateMapData accept exactly these bundled maps up to OFFICIAL_MAX_W. */
+export function registerOfficialMap(d: MapData): MapData {
+  officialTiles.add(d.w + ':' + d.h + ':' + d.tiles);
+  return d;
+}
 export const NAME_MAX = 32;
 export const DESC_MAX = 200;
 
@@ -107,7 +115,8 @@ export function validateMapData(data: unknown, forPublish: boolean): ValidationR
   const d = data as MapData;
   if (!d || typeof d !== 'object') return { ok: false, errors: ['맵 데이터가 없습니다.'] };
   if (d.v !== 1) errors.push('지원하지 않는 맵 버전입니다.');
-  if (!Number.isInteger(d.w) || d.w < MAP_LIMITS.minW || d.w > MAP_LIMITS.maxW) errors.push('맵 너비가 올바르지 않습니다.');
+  const maxW = d.w > MAP_LIMITS.maxW && d.w <= OFFICIAL_MAX_W && officialTiles.has(d.w + ':' + d.h + ':' + d.tiles) ? OFFICIAL_MAX_W : MAP_LIMITS.maxW;
+  if (!Number.isInteger(d.w) || d.w < MAP_LIMITS.minW || d.w > maxW) errors.push('맵 너비가 올바르지 않습니다.');
   if (!Number.isInteger(d.h) || d.h < MAP_LIMITS.minH || d.h > MAP_LIMITS.maxH) errors.push('맵 높이가 올바르지 않습니다.');
   if (errors.length) return { ok: false, errors };
   let tiles: Uint8Array;
