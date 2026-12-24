@@ -1323,6 +1323,335 @@ function map11(): MapData {
   return b.build();
 }
 
+// ---- short sprints: about 30 seconds each, easy to medium
+
+function map12(): MapData {
+  // 벚꽃 하늘정원 — floating gardens with an air jump, gentle gaps.
+  const b = new Builder(340, 24);
+  const G = 19;
+  b.ground(0, 18, G);
+  b.set(3, G - 1, D.START);
+  b.ground(22, 34, G - 1);
+  b.set(28, G - 2, D.SPIKE_UP);
+  b.rect(39, G - 3, 48, G - 1, D.GROUND); // floating gardens
+  b.set(41, G - 4, D.CHECKPOINT);
+  b.rect(53, G - 5, 62, G - 3, D.GROUND);
+  b.rect(67, G - 7, 78, G - 5, D.GROUND);
+  b.set(69, G - 8, D.CHECKPOINT);
+  b.row(82, 87, G - 5, D.PLATFORM);
+  b.row(91, 96, G - 3, D.PLATFORM);
+  b.ground(100, 122, G - 1);
+  b.set(102, G - 2, D.CHECKPOINT);
+  b.set(109, G - 2, D.SPIKE_UP);
+  b.set(119, G - 2, D.JUMP_PAD);
+  b.rect(124, G - 8, 138, G - 6, D.GROUND);
+  b.set(128, G - 9, D.CHECKPOINT);
+  b.row(130, 136, G - 12, D.PLATFORM); // optional petal road: pad + air jump, then a dash panel
+  b.set(131, G - 13, D.CHECKPOINT);
+  b.row(141, 147, G - 12, D.PLATFORM);
+  b.row(152, 158, G - 11, D.PLATFORM);
+  b.set(155, G - 12, D.BOOST_R);
+  b.rect(144, G - 6, 152, G - 4, D.GROUND);
+  b.rect(156, G - 4, 163, G - 2, D.GROUND);
+  b.ground(167, 194, G); // wide meadow: the petal road lands here at speed
+  b.set(173, G - 1, D.CHECKPOINT);
+  b.set(188, G - 1, D.SPIKE_UP);
+  b.rect(199, G - 3, 206, G - 1, D.GROUND); // blossom stairs
+  b.rect(211, G - 6, 218, G - 4, D.GROUND);
+  b.rect(223, G - 9, 238, G - 7, D.GROUND);
+  b.set(225, G - 10, D.CHECKPOINT);
+  b.set(232, G - 10, D.SPIKE_UP);
+  b.row(243, 248, G - 7, D.PLATFORM);
+  b.row(253, 258, G - 4, D.PLATFORM);
+  b.ground(263, 280, G - 1);
+  b.set(265, G - 2, D.CHECKPOINT);
+  b.set(273, G - 2, D.SPIKE_UP);
+  b.set(274, G - 2, D.SPIKE_UP);
+  b.rect(285, G - 3, 292, G - 1, D.GROUND); // last two blossom islands before the gate
+  b.rect(297, G - 5, 304, G - 3, D.GROUND);
+  b.set(299, G - 6, D.CHECKPOINT);
+  b.ground(308, 340, G - 1);
+  b.finish(314, G - 1);
+  b.decorate([D.DECO_FLOWER, D.DECO_GRASS, D.DECO_BUSH, D.DECO_FLOWER, D.DECO_LAMP], 3, 13);
+  return b.build();
+}
+
+function map13(): MapData {
+  // 네온 시티 — cyberpunk rooftop chase: hanging signs, hologram steps, a skybridge over a back alley.
+  const b = new Builder(370, 24);
+  const G = 19;
+  b.ground(0, 16, G);
+  b.set(3, G - 1, D.START);
+  b.row(16, 30, G, D.CONVEYOR_R);
+  b.ground(30, 42, G);
+  b.set(32, G - 1, D.CHECKPOINT);
+  b.set(37, G - 1, D.SPIKE_UP);
+  // --- climb the towers over hanging signs
+  b.row(43, 46, G - 2, D.PLATFORM);
+  b.ground(48, 62, G - 4);
+  b.set(51, G - 5, D.CHECKPOINT);
+  b.set(57, G - 5, D.SPIKE_UP);
+  b.row(64, 67, G - 6, D.PLATFORM);
+  b.ground(69, 82, G - 7);
+  b.set(77, G - 8, D.BOOST_R); // long jump between roofs
+  b.ground(92, 108, G - 5);
+  b.set(97, G - 6, D.CHECKPOINT);
+  b.set(103, G - 6, D.SPIKE_UP);
+  // --- hologram steps up to the skybridge; a miss drops into the slower back alley below it
+  b.ground(108, 169, G - 1);
+  b.row(110, 115, G - 6, D.BEAT_A);
+  b.row(118, 123, G - 7, D.BEAT_B);
+  b.rect(126, G - 6, 150, G - 4, D.BLOCK);
+  b.row(134, 144, G - 6, D.CONVEYOR_R);
+  b.set(132, G - 7, D.CHECKPOINT);
+  b.set(139, G - 7, D.SPIKE_UP);
+  b.set(128, G - 2, D.CHECKPOINT);
+  b.row(132, 142, G - 1, D.CONVEYOR_L);
+  b.set(146, G - 2, D.SPIKE_UP);
+  b.set(158, G - 2, D.CHECKPOINT); // both routes meet here
+  b.set(165, G - 2, D.JUMP_PAD);
+  // --- up the megatower and down its signs
+  b.ground(169, 187, G - 7);
+  b.set(177, G - 8, D.CHECKPOINT);
+  b.set(182, G - 8, D.SPIKE_UP);
+  b.row(190, 195, G - 5, D.PLATFORM);
+  b.row(198, 203, G - 3, D.PLATFORM);
+  b.ground(206, 229, G - 5);
+  b.set(210, G - 6, D.CHECKPOINT);
+  b.row(214, 222, G - 5, D.CONVEYOR_L); // the one walkway that runs against you
+  b.set(225, G - 6, D.BOOST_R);
+  b.ground(238, 260, G - 4);
+  b.set(243, G - 5, D.CHECKPOINT);
+  b.set(250, G - 5, D.SPIKE_UP);
+  b.set(251, G - 5, D.SPIKE_UP);
+  // --- second hologram crossing: safe street below, a sign to climb back up
+  b.ground(260, 279, G - 1);
+  b.row(262, 274, G - 1, D.CONVEYOR_L);
+  b.row(263, 268, G - 5, D.BEAT_B);
+  b.row(271, 275, G - 5, D.BEAT_A);
+  b.row(276, 279, G - 3, D.PLATFORM);
+  // --- final sprint
+  b.ground(279, 370, G - 4);
+  b.set(284, G - 5, D.CHECKPOINT);
+  b.set(291, G - 5, D.SPIKE_UP);
+  b.row(298, 314, G - 4, D.CONVEYOR_R);
+  b.set(306, G - 5, D.SPIKE_UP);
+  b.set(318, G - 5, D.BOOST_R); // last burst to the line
+  b.finish(344, G - 4);
+  b.decorate([D.DECO_LAMP, D.DECO_SIGN, D.DECO_LAMP, D.DECO_CRYSTAL], 5, 17);
+  return b.build();
+}
+
+function map14(): MapData {
+  // 사막 유적 — crumbling bridges, pyramid steps and one slow ferry.
+  const b = new Builder(340, 24);
+  const G = 19;
+  b.ground(0, 24, G);
+  b.set(3, G - 1, D.START);
+  b.set(14, G - 1, D.SPIKE_UP);
+  b.row(24, 34, G, D.CRUMBLE); // first crumbling bridge: just keep running
+  b.ground(34, 48, G);
+  b.set(36, G - 1, D.CHECKPOINT);
+  b.set(41, G - 1, D.SPIKE_UP);
+  b.ground(48, 54, G - 2, D.BLOCK); // pyramid steps
+  b.ground(54, 60, G - 4, D.BLOCK);
+  b.ground(60, 72, G - 6, D.BLOCK);
+  b.set(65, G - 7, D.CHECKPOINT);
+  b.set(69, G - 7, D.SPIKE_UP); // past the landing spot of the last step
+  b.ground(72, 78, G - 4, D.BLOCK);
+  b.ground(78, 84, G - 2, D.BLOCK);
+  b.ground(84, 98, G);
+  b.set(86, G - 1, D.CHECKPOINT);
+  b.rect(91, G - 2, 93, G, D.BLOCK); // first broken column (no spikes: players land here from the pyramid)
+  b.row(101, 106, G - 2, D.CRUMBLE);
+  b.row(109, 114, G - 4, D.CRUMBLE);
+  b.ground(117, 136, G - 5);
+  b.set(121, G - 6, D.CHECKPOINT);
+  b.set(127, G - 6, D.SPIKE_UP);
+  b.ground(140, 152, G - 2);
+  b.set(145, G - 3, D.CHECKPOINT);
+  b.mover(153, G - 2, 5, 'x', 4, 1); // sand ferry: both gaps stay within 1-5 tiles, so nobody has to wait
+  b.ground(163, 188, G - 2);
+  b.set(168, G - 3, D.CHECKPOINT);
+  b.rect(174, G - 4, 176, G - 2, D.BLOCK); // broken columns
+  b.rect(181, G - 5, 183, G - 2, D.BLOCK);
+  b.row(188, 193, G - 2, D.CRUMBLE); // the bridge has already lost its middle
+  b.row(195, 200, G - 2, D.CRUMBLE);
+  b.ground(200, 214, G - 2);
+  b.set(202, G - 3, D.CHECKPOINT);
+  b.set(211, G - 3, D.JUMP_PAD);
+  b.ground(215, 232, G - 8); // the pad drops you around x 220: keep it clear
+  b.set(224, G - 9, D.CHECKPOINT);
+  b.row(235, 241, G - 6, D.CRUMBLE);
+  b.row(244, 250, G - 4, D.CRUMBLE);
+  b.ground(253, 340, G - 2);
+  b.set(259, G - 3, D.CHECKPOINT);
+  b.set(265, G - 3, D.SPIKE_UP);
+  b.rect(275, G - 4, 277, G - 2, D.BLOCK);
+  b.set(289, G - 3, D.SPIKE_UP);
+  b.set(290, G - 3, D.SPIKE_UP);
+  b.finish(306, G - 2);
+  b.decorate([D.DECO_BUSH, D.DECO_GRASS, D.DECO_ROCK], 5, 23);
+  return b.build();
+}
+
+function map15(): MapData {
+  // 심해 유적 — portals through the sea walls, a jump pad and crumbling coral.
+  const b = new Builder(350, 24);
+  const G = 19;
+  b.ground(0, 22, G);
+  b.set(3, G - 1, D.START);
+  b.set(13, G - 1, D.SPIKE_UP);
+  b.ground(26, 74, G - 2);
+  b.set(30, G - 3, D.CHECKPOINT);
+  b.set(37, G - 3, D.SPIKE_UP);
+  b.set(45, G - 3, D.PORTAL_A); // touching the wall: a jump over it slides back down into it
+  b.rect(46, 0, 52, G - 2, D.GROUND); // sea wall: only the portal goes through
+  b.col(46, G - 7, G - 2, D.BLOCK); // ruin pillars frame both portals
+  b.col(51, G - 7, G - 2, D.BLOCK);
+  b.set(54, G - 3, D.PORTAL_A);
+  b.set(58, G - 3, D.CHECKPOINT);
+  b.set(66, G - 3, D.SPIKE_UP);
+  b.row(77, 82, G - 4, D.PLATFORM);
+  b.row(85, 90, G - 6, D.PLATFORM);
+  b.ground(93, 112, G - 8);
+  b.set(97, G - 9, D.CHECKPOINT);
+  b.set(104, G - 9, D.SPIKE_UP);
+  b.ground(116, 126, G - 5);
+  b.ground(130, 153, G - 2);
+  b.set(135, G - 3, D.CHECKPOINT);
+  b.set(142, G - 3, D.SPIKE_UP);
+  b.set(149, G - 3, D.JUMP_PAD);
+  b.ground(153, 178, G - 8);
+  b.set(161, G - 9, D.CHECKPOINT); // past the pad's landing spot (~158)
+  b.set(169, G - 9, D.PORTAL_B);
+  b.rect(170, 0, 178, G - 8, D.GROUND);
+  b.col(170, G - 13, G - 8, D.BLOCK);
+  b.ground(178, 211, G - 1); // the second portal drops you to the sea floor
+  b.col(177, G - 6, G - 1, D.BLOCK);
+  b.set(181, G - 2, D.PORTAL_B);
+  b.set(185, G - 2, D.CHECKPOINT);
+  b.set(192, G - 2, D.SPIKE_UP);
+  b.set(202, G - 2, D.SPIKE_UP);
+  b.set(203, G - 2, D.SPIKE_UP);
+  b.row(214, 220, G - 3, D.CRUMBLE); // coral steps
+  b.row(223, 229, G - 5, D.CRUMBLE);
+  b.ground(232, 252, G - 6);
+  b.set(236, G - 7, D.CHECKPOINT);
+  b.set(243, G - 7, D.SPIKE_UP);
+  b.ground(256, 266, G - 4);
+  b.ground(270, 302, G - 2);
+  b.set(275, G - 3, D.CHECKPOINT);
+  b.set(282, G - 3, D.SPIKE_UP);
+  b.rect(292, G - 4, 294, G - 2, D.BLOCK); // broken pillar
+  b.row(304, 310, G - 2, D.CRUMBLE); // last coral bridge
+  b.ground(312, 350, G - 2);
+  b.set(321, G - 3, D.SPIKE_UP);
+  b.finish(331, G - 2);
+  b.decorate([D.DECO_GRASS, D.DECO_MUSHROOM, D.DECO_ROCK, D.DECO_GRASS], 5, 31);
+  return b.build();
+}
+
+function map16(): MapData {
+  // 네온 외곽 — the long run in from the badlands: toll gate, scrap yard, flyover, power station, city highway.
+  const b = new Builder(580, 26);
+  const G = 21;
+  // --- 1. old toll gate and the cracked highway
+  b.ground(0, 32, G);
+  b.set(3, G - 1, D.START);
+  b.rect(12, G - 2, 14, G, D.BLOCK); // toll booth
+  b.row(16, 26, G - 5, D.PLATFORM); // gate roof: a dry line over the spike
+  b.set(23, G - 1, D.SPIKE_UP);
+  b.row(32, 40, G, D.CRUMBLE);
+  b.ground(40, 48, G);
+  b.set(42, G - 1, D.CHECKPOINT);
+  b.row(51, 56, G - 1, D.CRUMBLE); // broken slabs, one step higher each
+  b.row(59, 64, G - 2, D.CRUMBLE);
+  b.row(67, 72, G - 3, D.CRUMBLE);
+  b.ground(75, 93, G - 3);
+  b.set(79, G - 4, D.CHECKPOINT);
+  b.set(84, G - 4, D.SPIKE_UP); // early enough that a late jump still lands before the gap
+  b.ground(96, 154, G);
+  b.set(102, G - 1, D.CHECKPOINT);
+  // --- 2. scrap yard: stacked containers, then the crane pad
+  b.rect(112, G - 2, 118, G, D.BLOCK);
+  b.rect(118, G - 4, 124, G, D.BLOCK);
+  b.rect(124, G - 2, 128, G, D.BLOCK); // the dip between the stacks is always climbable
+  b.rect(128, G - 5, 134, G, D.BLOCK);
+  b.set(140, G - 1, D.CHECKPOINT);
+  b.set(150, G - 1, D.JUMP_PAD);
+  b.ground(154, 168, G - 6, D.BLOCK); // the pad drops you around x 159: keep it clear
+  b.set(163, G - 7, D.CHECKPOINT);
+  b.ground(168, 174, G - 4, D.BLOCK);
+  b.ground(174, 180, G - 2, D.BLOCK);
+  b.ground(180, 206, G);
+  b.set(183, G - 1, D.CHECKPOINT);
+  b.row(187, 198, G, D.CONVEYOR_L); // scrap belt running against you
+  b.set(193, G - 1, D.SPIKE_UP);
+  // --- 3. flyover: the fast deck and its billboards above, the slow old road below
+  b.ground(206, 212, G - 2);
+  b.ground(212, 218, G - 4);
+  b.ground(218, 238, G - 6);
+  b.set(220, G - 7, D.CHECKPOINT);
+  b.row(224, 232, G - 6, D.CONVEYOR_R);
+  b.set(234, G - 7, D.BOOST_R);
+  b.ground(238, 322, G);
+  b.rect(247, G - 6, 266, G - 4, D.GROUND);
+  b.set(257, G - 7, D.CHECKPOINT);
+  b.row(269, 274, G - 8, D.PLATFORM); // billboards
+  b.row(277, 282, G - 9, D.PLATFORM);
+  b.row(285, 290, G - 8, D.PLATFORM);
+  b.rect(293, G - 6, 312, G - 4, D.GROUND);
+  b.set(298, G - 7, D.CHECKPOINT);
+  b.set(308, G - 7, D.BOOST_R);
+  b.set(254, G - 1, D.CHECKPOINT); // old road
+  b.row(259, 267, G, D.CONVEYOR_L);
+  b.set(263, G - 1, D.SPIKE_UP); // under the deck, never under the billboards
+  b.rect(283, G - 2, 285, G, D.BLOCK);
+  b.set(292, G - 1, D.CHECKPOINT);
+  b.row(296, 306, G, D.CONVEYOR_L);
+  b.set(318, G - 1, D.JUMP_PAD); // back up to the highway
+  // --- 4. power station: land on the switch, the red wall opens and the blue bridge appears
+  b.ground(322, 352, G - 6);
+  b.set(331, G - 7, D.CHECKPOINT); // both roads meet here
+  b.row(340, 346, G - 7, D.SWITCH); // wide enough that a full jump still lands on it
+  b.rect(349, 0, 351, G - 6, D.SW_RED);
+  b.ground(352, 367, G - 1); // safe trench under the bridge
+  b.row(352, 356, G - 6, D.SW_BLUE);
+  b.row(359, 363, G - 7, D.SW_BLUE);
+  b.row(363, 367, G - 4, D.PLATFORM); // way out of the trench
+  b.ground(367, 385, G - 6);
+  b.set(370, G - 7, D.CHECKPOINT);
+  b.set(376, G - 7, D.SPIKE_UP);
+  b.mover(382, G - 7, 3, 'y', -4, 4); // lift with solid ground under it, back every 2 s
+  b.ground(385, 402, G - 11);
+  b.set(389, G - 12, D.CHECKPOINT);
+  b.set(394, G - 12, D.SPIKE_UP);
+  b.row(405, 410, G - 10, D.PLATFORM); // cable racks down
+  b.row(413, 418, G - 8, D.PLATFORM);
+  // --- 5. last highway towards the city lights
+  b.ground(421, 452, G - 6);
+  b.set(425, G - 7, D.CHECKPOINT);
+  b.row(431, 443, G - 6, D.CONVEYOR_R);
+  b.set(437, G - 7, D.SPIKE_UP);
+  b.row(452, 460, G - 6, D.CRUMBLE);
+  b.ground(460, 472, G - 6);
+  b.set(463, G - 7, D.CHECKPOINT);
+  b.ground(476, 495, G - 4);
+  b.set(484, G - 5, D.SPIKE_UP);
+  b.set(485, G - 5, D.SPIKE_UP);
+  b.ground(498, 536, G - 2);
+  b.set(502, G - 3, D.CHECKPOINT);
+  b.rect(508, G - 4, 510, G - 2, D.BLOCK); // road block
+  b.row(518, 530, G - 2, D.CONVEYOR_R);
+  b.set(532, G - 3, D.BOOST_R); // last leap; the ditch below is shallow and safe
+  b.ground(536, 546, G + 1);
+  b.ground(546, 580, G - 2);
+  b.finish(558, G - 2);
+  b.decorate([D.DECO_ROCK, D.DECO_SIGN, D.DECO_BUSH, D.DECO_LAMP], 5, 37);
+  return b.build();
+}
+
 export const OFFICIAL_MAPS: OfficialMap[] = [
   { id: 'off-first-dash', settings: { name: '첫 질주', description: '기본 조작을 익히기 좋은 초원 코스. 점프 발판과 체크포인트를 경험해 보세요.', difficulty: 1, theme: 'meadow', bgm: 'breeze', airJumps: 0, dashes: 0 }, data: map1() },
   { id: 'off-brawl-8', settings: { name: '8인 난투', description: '8명이 한꺼번에 달리는 넓은 초원 난투 코스. 추월과 역전이 끊이지 않아요.', difficulty: 1, theme: 'meadow', bgm: 'rush', airJumps: 0, dashes: 0 }, data: map7() },
@@ -1335,4 +1664,9 @@ export const OFFICIAL_MAPS: OfficialMap[] = [
   { id: 'off-switch-factory', settings: { name: '스위치 공장', description: 'ON/OFF 스위치로 빨강·파랑 블록을 바꾸고, 박자에 맞춰 비트 블록을 건너는 퍼즐 공장.', difficulty: 3, theme: 'factory', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map9() },
   { id: 'off-portal-cave', settings: { name: '포털 동굴', description: '무너지는 다리를 멈추지 말고 달리고, 포털로 바위 벽을 통과하세요.', difficulty: 3, theme: 'cave', bgm: 'twilight', airJumps: 0, dashes: 0 }, data: map10() },
   { id: 'off-rush-hour', settings: { name: '러시 아워', description: '모든 기믹이 총출동하는 화산 코스. 대시 한 번, 타이밍 한 번에 순위가 갈립니다.', difficulty: 5, theme: 'volcano', bgm: 'drive', airJumps: 0, dashes: 1 }, data: map11() },
+  { id: 'off-sakura-garden', settings: { name: '벚꽃 하늘정원', description: '30초 단거리! 2단 점프로 꽃잎이 날리는 하늘 정원을 건너요.', difficulty: 1, theme: 'sakura', bgm: 'breeze', airJumps: 1, dashes: 0 }, data: map12() },
+  { id: 'off-neon-city', settings: { name: '네온 시티', description: '30초 단거리! 홀로그램 발판과 스카이브리지를 넘어 사이버펑크 옥상을 질주해요.', difficulty: 2, theme: 'neon', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map13() },
+  { id: 'off-desert-ruins', settings: { name: '사막 유적', description: '30초 단거리! 무너지는 다리에서는 멈추지 말고 달리세요.', difficulty: 2, theme: 'desert', bgm: 'rush', airJumps: 0, dashes: 0 }, data: map14() },
+  { id: 'off-deep-sea', settings: { name: '심해 유적', description: '30초 단거리! 포털로 바다 벽을 통과하고 유적을 빠져나가요.', difficulty: 2, theme: 'abyss', bgm: 'twilight', airJumps: 0, dashes: 0 }, data: map15() },
+  { id: 'off-neon-outskirts', settings: { name: '네온 외곽', description: '50초 장거리! 버려진 톨게이트와 고철 야적장, 무너진 고가도로를 지나 멀리 빛나는 도시로 달려요.', difficulty: 2, theme: 'outskirts', bgm: 'drive', airJumps: 0, dashes: 0 }, data: map16() },
 ];

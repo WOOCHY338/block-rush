@@ -132,6 +132,11 @@ const SKY: Record<string, [string, string, string]> = {
   ice: ['#8fc8f0', '#e4f6ff', '#7aa8d0'],
   factory: ['#2a3040', '#55607a', '#6c7280'],
   night: ['#0c1030', '#2c3070', '#3e4a7a'],
+  sakura: ['#a8cdec', '#ffdcd4', '#c86a94'],
+  neon: ['#0b1226', '#562a66', '#2ab8b4'],
+  desert: ['#7ab4c8', '#fab46c', '#a86a3a'],
+  abyss: ['#1c8498', '#0c3c58', '#2a7a84'],
+  outskirts: ['#321c4a', '#e87048', '#6e4c4c'],
 };
 const CLS_COLORS: Record<number, string> = {
   [MC.ONEWAY]: '#c99a5b',

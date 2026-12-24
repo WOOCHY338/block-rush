@@ -134,7 +134,7 @@ export function hazardBox(id: number): [number, number, number, number] {
   return [0, 0, 0, 0];
 }
 
-export const THEMES = ['meadow', 'cave', 'volcano', 'ice', 'factory', 'night'] as const;
+export const THEMES = ['meadow', 'cave', 'volcano', 'ice', 'factory', 'night', 'sakura', 'neon', 'desert', 'abyss', 'outskirts'] as const;
 export type ThemeId = (typeof THEMES)[number];
 export const THEME_NAMES: Record<ThemeId, string> = {
   meadow: '초원',
@@ -143,6 +143,11 @@ export const THEME_NAMES: Record<ThemeId, string> = {
   ice: '얼음',
   factory: '공장',
   night: '밤하늘',
+  sakura: '벚꽃',
+  neon: '사이버펑크',
+  desert: '사막',
+  abyss: '심해',
+  outskirts: '도시 외곽',
 };
 
 export const BGMS = ['none', 'rush', 'breeze', 'drive', 'twilight'] as const;
