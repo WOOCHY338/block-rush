@@ -38,7 +38,7 @@ export interface Actor {
   rank: number | null;
   /** In a RUSH dash this tick (local state or snapshot flag bit 32). */
   dashing: boolean;
-  /** Draft (슬립스트림) boost active (local state or snapshot flag bit 64). */
+  /** Draft (차지 대시) boost active (local state or snapshot flag bit 64). */
   drafting: boolean;
 }
 

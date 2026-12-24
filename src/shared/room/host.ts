@@ -36,7 +36,7 @@ export interface HostRoomOptions {
   /** room ended (closed, emptied or handed to another host) */
   onClosed?: (why: 'empty' | 'migrated' | 'closed') => void;
   now?: () => number;
-  /** draft (슬립스트림) + catch-up in races with 2+ players (default true) */
+  /** draft (차지 대시) + catch-up in races with 2+ players (default true) */
   draft?: boolean;
   /** drive tick() with an internal setInterval (default true) */
   loop?: boolean;

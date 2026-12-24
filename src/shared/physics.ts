@@ -69,7 +69,7 @@ export const P = {
 };
 
 /**
- * Draft (슬립스트림) + mild catch-up for multiplayer races. Only active when step() gets a
+ * Draft (차지 대시) + mild catch-up for multiplayer races. Only active when step() gets a
  * DraftCtx (the race host / online client pass one; solo, records, verifyRun and the solver never do).
  */
 export const DRAFT = {

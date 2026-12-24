@@ -1,4 +1,4 @@
-// Draft (슬립스트림) + catch-up: deterministic gauge/boost rules, multiplayer-only activation,
+// Draft (차지 대시) + catch-up: deterministic gauge/boost rules, multiplayer-only activation,
 // and whole-race replay validation of results that include drafting.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

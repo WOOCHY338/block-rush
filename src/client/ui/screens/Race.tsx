@@ -45,7 +45,7 @@ export function RaceScreen() {
   const [myRank, setMyRank] = useState<number | null>(null);
   const [stale, setStale] = useState(false);
   const tickAcc = useRef(0);
-  // draft (슬립스트림) HUD: the gauge bar is written straight to the DOM every frame
+  // draft (차지 대시) HUD: the gauge bar is written straight to the DOM every frame
   const draftBarRef = useRef<HTMLElement>(null);
   const draftBoxRef = useRef<HTMLDivElement>(null);
   const [draftPop, setDraftPop] = useState(0);
@@ -156,14 +156,14 @@ export function RaceScreen() {
         </div>
         {race.start.draft && !sessRef.current?.spectator && !finished && (
           <div className="hud-draft">
-            {draftPop > 0 && performance.now() - draftPop < 1000 && <div className="pop" key={draftPop}>드래프트!</div>}
+            {draftPop > 0 && performance.now() - draftPop < 1000 && <div className="pop" key={draftPop}>차지 대시!</div>}
             <div ref={draftBoxRef} className="col" style={{ alignItems: 'center', gap: 3, visibility: 'hidden' }}>
-              <span className="lbl">슬립스트림</span>
+              <span className="lbl">차지 대시</span>
               <span className="gauge"><i ref={draftBarRef} /></span>
             </div>
           </div>
         )}
-        {chase && !myRank && !finished && <div className="hud-chase" title="선두와 멀리 떨어져 있으면 최고 속도가 조금 오르고 드래프트 게이지가 빨리 차요.">추격 중 ▶</div>}
+        {chase && !myRank && !finished && <div className="hud-chase" title="선두와 멀리 떨어져 있으면 최고 속도가 조금 오르고 차지 대시 게이지가 빨리 차요.">추격 중 ▶</div>}
         {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
         {count === 0 && !remain && live.length > 0 && (sessRef.current?.elapsedMs() ?? 9999) < 900 && <div className="countdown"><div className="n go">GO!</div></div>}
         {myRank && !finished && (

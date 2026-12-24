@@ -16,14 +16,14 @@ const MAX_CATCHUP = 10;
 
 interface Hist { seq: number; tick: number; bits: number; s: PlayerState; d: DraftCtx | undefined }
 
-/** HUD view of the local racer's draft (슬립스트림) state. */
+/** HUD view of the local racer's draft (차지 대시) state. */
 export interface DraftHud {
   enabled: boolean;
   gauge: number; // 0..1 while charging
   boost: boolean; // boost active
   cooldown: boolean;
   catchup: number; // 0..1 (추격 bonus)
-  /** performance.now() of the last boost start (for the "드래프트!" pop) */
+  /** performance.now() of the last boost start (for the "차지 대시!" pop) */
   firedAt: number;
 }
 
@@ -62,7 +62,7 @@ export class OnlineRace {
   private offs: (() => void)[] = [];
   readonly spectator: boolean;
   private lastSnapAt = 0;
-  /** draft (슬립스트림) + catch-up race (decided by the host) */
+  /** draft (차지 대시) + catch-up race (decided by the host) */
   readonly draft: boolean;
   private lastCatchup = 0;
   private draftFiredAt = -1e9;
