@@ -824,8 +824,9 @@ begin
     'now', now(),
     'since', (select min(day) from public.visits),
     'total', (select count(*) from public.profiles),
-    'online', (select count(distinct user_id) from public.visits
-               where day >= today - 1 and screen <> 'away' and last_at > now() - interval '150 seconds'),
+    'online', (select count(*) from (select distinct on (user_id) screen, last_at from public.visits
+               where day >= today - 1 order by user_id, day desc) v  -- latest day only: leaving after midnight counts
+               where screen <> 'away' and last_at > now() - interval '150 seconds'),
     'avg_secs', (select coalesce(avg(secs), 0)::int from public.visits where day = today),
     'days', (select jsonb_agg(jsonb_build_object('day', d::date,
         'visitors', (select count(*) from public.visits v where v.day = d::date),

@@ -112,7 +112,8 @@ function makeRoom(net: MemNet, hostId: string, password = '', extra: Partial<Con
 test('8 players race: host-authoritative order, 10 s rule, DNF shared last rank, password, capacity', { timeout: 120_000 }, async () => {
   const net = new MemNet();
   const clients = Array.from({ length: 8 }, (_, i) => new Client('u' + (i + 1), '봇' + (i + 1)));
-  const { room, lobby, plays } = makeRoom(net, 'u1', 'pw');
+  // no draft / catch-up: the bots replay one precomputed run blindly, extra speed would throw off their jumps
+  const { room, lobby, plays } = makeRoom(net, 'u1', 'pw', { draft: false });
   try {
     const map = OFFICIAL_MAPS.find((m) => m.id === 'off-brawl-8')!;
     const plan = solve(new Level(map.data), 0)!;
