@@ -104,8 +104,9 @@ export interface RaceStartPayload {
   draft?: boolean;
 }
 
-/** Per-player snapshot tuple: [idIndex, x, y, vx, vy, flags, lastSeq, events] */
-export type SnapPlayer = [number, number, number, number, number, number, number, number];
+/** Per-player snapshot tuple: [idIndex, x, y, vx, vy, flags, lastSeq, events, inputTick?]
+ *  inputTick = tick of the player's last simulated input (absent when the host runs an older version) */
+export type SnapPlayer = [number, number, number, number, number, number, number, number, number?];
 
 export interface Snapshot {
   t: number; // server race tick

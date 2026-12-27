@@ -145,7 +145,8 @@ export class Race {
     };
   }
 
-  pushInputs(userId: string, cmds: unknown) {
+  /** `contiguous`: from the unreliable channel. Commands after a gap are ignored, the reliable copy fills it. */
+  pushInputs(userId: string, cmds: unknown, contiguous = false) {
     const p = this.players.get(userId);
     if (!p || !Array.isArray(cmds)) return;
     for (const c of cmds.slice(0, 64)) {
@@ -155,6 +156,7 @@ export class Race {
       if (seq <= p.lastSeq) continue;
       const last = p.queue.length ? p.queue[p.queue.length - 1][0] : p.lastSeq;
       if (seq <= last) continue;
+      if (contiguous && seq !== last + 1) return;
       p.queue.push([seq, tick, bits & INPUT_MASK]);
     }
     if (p.queue.length > 240) p.queue.splice(0, p.queue.length - 240);
@@ -202,7 +204,7 @@ export class Race {
       const s = pl.state;
       const ev = pl.events;
       pl.events = 0;
-      return [pl.idx, r2(s.x), r2(s.y), r2(s.vx), r2(s.vy), packFlags(s), pl.lastSeq, ev];
+      return [pl.idx, r2(s.x), r2(s.y), r2(s.vx), r2(s.vy), packFlags(s), pl.lastSeq, ev, pl.lastTick];
     });
     return { t: serverTick, p };
   }

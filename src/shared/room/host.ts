@@ -165,6 +165,9 @@ export class HostRoom {
       case 'race:input':
         if (this.race && !this.race.ended) this.race.pushInputs(uid, a[0]);
         return;
+      case 'race:fast': // the same inputs over the unreliable channel (see online.ts)
+        if (this.race && !this.race.ended) this.race.pushInputs(uid, a[0], true);
+        return;
       case 'room:chat': this.chatFrom(m, a[0]); return;
       case 'room:profile': this.profile(m, a[0]); return;
       case 'room:leave':

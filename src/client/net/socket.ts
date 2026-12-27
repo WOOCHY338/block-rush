@@ -182,6 +182,11 @@ class Net {
     this.out({ e: ev, a: args });
   }
 
+  /** Unreliable extra copy: direct P2P members only (pointless over the relay or to ourselves). */
+  emitFast(ev: string, ...args: unknown[]) {
+    if (!this.host && this.link && !this.link.relayed) this.link.send({ e: ev, a: args }, true);
+  }
+
   call<T = { ok: boolean; error?: string }>(ev: string, ...args: unknown[]): Promise<T & { ok: boolean; error?: string }> {
     return new Promise((res) => {
       if (!this.link && !this.host) return res({ ok: false, error: '방에 연결되어 있지 않아요.' } as T & Res);

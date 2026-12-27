@@ -1,8 +1,8 @@
 // Online race client: client-side prediction + server reconciliation for the local player,
-// snapshot interpolation for remote players. The server decides finishes, ranks and the end.
+// smoothed snapshot playback for remote players (netsmooth.ts). The server decides finishes, ranks and the end.
 import { Level } from '../../shared/map.ts';
 import {
-  spawnState, step, cloneState, normalizeState, draftContext, TICK_MS, EV_CHECKPOINT, EV_FINISH, EV_DRAFT, DRAFT, P as PHYS,
+  spawnState, step, cloneState, normalizeState, draftContext, TICK_MS, EV_CHECKPOINT, EV_FINISH, EV_DRAFT, EV_PORTAL, EV_RESPAWN, DRAFT, P as PHYS,
   type PlayerState, type DraftCtx, type DraftBody,
 } from '../../shared/physics.ts';
 import type { RaceStartPayload, Snapshot, FinishEvent, ResumePayload, InputCmd } from '../../shared/protocol.ts';
@@ -10,8 +10,10 @@ import { GameView, type Actor } from './view.ts';
 import { Input } from './input.ts';
 import { audio } from './audio/audio.ts';
 import { net } from '../net/socket.ts';
+import { RaceClock, RemoteTrack, errorDecay, MAX_SMOOTH_ERR } from './netsmooth.ts';
 
-const INTERP_TICKS = 7; // ~117 ms behind the server for remote players
+/** Latest inputs repeated on the unreliable channel, so one lost packet does not hold up the rest. */
+const FAST_INPUTS = 12;
 const MAX_CATCHUP = 10;
 
 interface Hist { seq: number; tick: number; bits: number; s: PlayerState; d: DraftCtx | undefined }
@@ -49,11 +51,16 @@ export class OnlineRace {
   private localTick = 0;
   private hist: Hist[] = [];
   private outbox: InputCmd[] = [];
-  private snaps: Snapshot[] = [];
+  private lastSnap: Snapshot | null = null;
   private errX = 0;
   private errY = 0;
   private prevX = 0;
   private prevY = 0;
+  private alpha = 1; // where the last frame was between the previous tick and the current one
+  private readonly clock = new RaceClock();
+  private lastFrameT: number | null = null;
+  private readonly tracks = new Map<string, RemoteTrack>();
+  private ackSeq = 0;
   finishes: FinishEvent[] = [];
   endTick: number | null = null;
   private lastBeep = 99;
@@ -84,6 +91,7 @@ export class OnlineRace {
       if (p.id === selfId) this.actor = a;
     }
     view.follow = this.spectator ? start.players[0]?.id ?? null : selfId;
+    for (const p of start.players) if (p.id !== selfId || this.spectator) this.tracks.set(p.id, new RemoteTrack(this.level));
     view.snapCamera();
     if (resume) {
       this.finishes = [...resume.finishes];
@@ -91,11 +99,12 @@ export class OnlineRace {
       for (const f of this.finishes) { const a = view.actors.get(f.userId); if (a) a.rank = f.rank; }
       if (resume.self) {
         this.me = cloneState(normalizeState(resume.self.state));
-        this.seq = resume.self.lastSeq;
+        this.seq = this.ackSeq = resume.self.lastSeq;
         this.view.activeCheckpoint = this.me.cpTile;
       }
       this.localTick = Math.max(0, Math.floor(this.serverTickF()));
     }
+    this.prevX = this.me.x; this.prevY = this.me.y;
     if (!this.spectator) this.input.attach();
     this.offs.push(net.on<Snapshot | { seq: number; s: PlayerState } | null>('race:snap', (snap, ack) => this.onSnap(snap as Snapshot, ack as { seq: number; s: PlayerState } | null)));
     this.offs.push(net.on<FinishEvent>('race:finish', (f) => this.onFinish(f)));
@@ -113,10 +122,15 @@ export class OnlineRace {
   // ---------------------------------------------------------------- network events
 
   private onSnap(snap: Snapshot, ack: { seq: number; s: PlayerState } | null) {
-    this.lastSnapAt = performance.now();
-    this.snaps.push(snap);
-    if (this.snaps.length > 40) this.snaps.shift();
-    if (ack && !this.spectator) this.reconcile(ack.seq, ack.s);
+    const at = performance.now();
+    this.lastSnapAt = at;
+    this.lastSnap = snap;
+    const now = this.clock.peek(at) ?? this.serverTickF();
+    for (const p of snap.p) this.tracks.get(this.idByIdx[p[0]])?.push(p, snap.t, now);
+    if (ack && !this.spectator) {
+      this.ackSeq = Math.max(this.ackSeq, ack.seq);
+      this.reconcile(ack.seq, ack.s);
+    }
   }
 
   private reconcile(seq: number, server: PlayerState) {
@@ -124,12 +138,15 @@ export class OnlineRace {
     const h = this.hist.length && this.hist[0].seq === seq ? this.hist[0] : null;
     if (h && same(h.s, server)) return; // prediction was right — the common case
     // Rewind to the authoritative state and replay unacknowledged inputs.
-    const beforeX = this.me.x, beforeY = this.me.y;
+    const before = this.drawn();
     const beforeBoost = this.me.draftT > 0;
     const s = cloneState(normalizeState(server));
+    this.prevX = s.x; this.prevY = s.y;
     for (const e of this.hist) {
       if (e.seq <= seq) continue;
-      step(this.level, s, e.bits, e.tick, this.start.settings.airJumps, this.dashes(), e.d);
+      this.prevX = s.x; this.prevY = s.y;
+      const ev = step(this.level, s, e.bits, e.tick, this.start.settings.airJumps, this.dashes(), e.d);
+      if (ev & (EV_PORTAL | EV_RESPAWN)) { this.prevX = s.x; this.prevY = s.y; }
       e.s = cloneState(s);
     }
     this.me = s;
@@ -139,10 +156,20 @@ export class OnlineRace {
       this.draftFiredAt = performance.now();
       this.view.events(this.actor, EV_DRAFT, s);
     }
-    const dx = beforeX - s.x, dy = beforeY - s.y;
-    if (Math.abs(dx) < 48 && Math.abs(dy) < 48) { this.errX += dx; this.errY += dy; }
-    this.prevX = s.x; this.prevY = s.y;
+    // keep drawing the racer where it was and let the difference fade out
+    this.errX = this.errY = 0;
+    const after = this.drawn();
+    const dx = before.x - after.x, dy = before.y - after.y;
+    if (Math.abs(dx) < MAX_SMOOTH_ERR && Math.abs(dy) < MAX_SMOOTH_ERR) { this.errX = dx; this.errY = dy; }
     this.view.activeCheckpoint = s.cpTile;
+  }
+
+  /** Where the local racer is drawn: between its last two ticks, plus what is left of a correction. */
+  private drawn() {
+    return {
+      x: this.prevX + (this.me.x - this.prevX) * this.alpha + this.errX,
+      y: this.prevY + (this.me.y - this.prevY) * this.alpha + this.errY,
+    };
   }
 
   private onFinish(f: FinishEvent) {
@@ -163,7 +190,9 @@ export class OnlineRace {
   // ---------------------------------------------------------------- per frame
 
   frame(_dt: number) {
-    const st = this.serverTickF();
+    const st = this.clock.update(this.serverTickF(), performance.now());
+    const ticks = this.lastFrameT === null ? 0 : st - this.lastFrameT;
+    this.lastFrameT = st;
     // countdown beeps
     if (st < 0) {
       const n = Math.ceil(-st / 60);
@@ -182,7 +211,6 @@ export class OnlineRace {
     if (!this.spectator) {
       if (target - this.localTick > 30) this.localTick = target; // tab was asleep: jump ahead
       let n = 0;
-      this.prevX = this.me.x; this.prevY = this.me.y;
       const others = this.draft ? this.remoteBodies(st) : null;
       while (this.localTick <= target && n < MAX_CATCHUP) {
         const bits = this.me.finished ? 0 : this.input.bits();
@@ -191,7 +219,9 @@ export class OnlineRace {
         // predicted draft context from the latest snapshot; the host's own decision wins on reconcile
         const d = others ? draftContext(this.level, { x: this.me.x, y: this.me.y, dead: this.me.dead > 0, finished: this.me.finished }, others) : undefined;
         if (d) this.lastCatchup = d.catchup;
+        this.prevX = this.me.x; this.prevY = this.me.y;
         const ev = step(this.level, this.me, bits, this.localTick, this.start.settings.airJumps, this.dashes(), d);
+        if (ev & (EV_PORTAL | EV_RESPAWN)) { this.prevX = this.me.x; this.prevY = this.me.y; }
         if (ev & EV_DRAFT) this.draftFiredAt = performance.now();
         this.hist.push({ seq, tick: this.localTick, bits, s: cloneState(this.me), d });
         this.outbox.push([seq, this.localTick, bits]);
@@ -207,16 +237,21 @@ export class OnlineRace {
       if (this.hist.length > 600) this.hist.splice(0, this.hist.length - 600);
       if (this.outbox.length) {
         net.emit('race:input', this.outbox);
+        net.emitFast('race:fast', this.hist.filter((h) => h.seq > this.ackSeq).slice(-FAST_INPUTS).map((h): InputCmd => [h.seq, h.tick, h.bits]));
         this.outbox = [];
       }
       this.view.tick = this.localTick;
       // visual error smoothing
-      this.errX *= 0.82; this.errY *= 0.82;
+      const k = errorDecay(ticks);
+      this.errX *= k; this.errY *= k;
+      // the newest tick covers [localTick - 1, localTick)
+      this.alpha = Math.max(0, Math.min(1, st - (this.localTick - 1)));
       if (Math.abs(this.errX) < 0.05) this.errX = 0;
       if (Math.abs(this.errY) < 0.05) this.errY = 0;
       const a = this.actor!;
       const s = this.me;
-      a.x = s.x + this.errX; a.y = s.y + this.errY; a.vx = s.vx; a.vy = s.vy;
+      const at = this.drawn();
+      a.x = at.x; a.y = at.y; a.vx = s.vx; a.vy = s.vy;
       a.grounded = s.grounded; a.face = s.face; a.dead = s.dead > 0; a.finished = s.finished;
       a.dashing = s.dashT > 0;
       a.drafting = s.draftT > 0;
@@ -229,47 +264,26 @@ export class OnlineRace {
   }
 
   private renderRemotes(st: number) {
-    const rt = st - INTERP_TICKS;
-    const snaps = this.snaps;
-    if (!snaps.length) return;
-    let a = snaps[0], b = snaps[snaps.length - 1];
-    for (let i = 0; i < snaps.length - 1; i++) {
-      if (snaps[i].t <= rt && snaps[i + 1].t >= rt) { a = snaps[i]; b = snaps[i + 1]; break; }
-    }
-    if (rt > b.t) a = b; // extrapolation is not attempted: hold the latest
-    const k = b.t === a.t ? 1 : Math.max(0, Math.min(1, (rt - a.t) / (b.t - a.t)));
-    // fire queued events for snapshots that have now been "reached"
-    for (const s of snaps) {
-      if ((s as Snapshot & { fired?: boolean }).fired || s.t > rt) continue;
-      (s as Snapshot & { fired?: boolean }).fired = true;
-      for (const p of s.p) {
-        const id = this.idByIdx[p[0]];
-        if (id === this.selfId || !p[7]) continue;
-        const act = this.view.actors.get(id);
-        if (act) this.view.events(act, p[7] & ~EV_FINISH);
-      }
-    }
-    for (const pb of b.p) {
-      const id = this.idByIdx[pb[0]];
-      if (id === this.selfId && !this.spectator) continue;
+    for (const [id, track] of this.tracks) {
       const act = this.view.actors.get(id);
-      if (!act) continue;
-      const pa = a.p.find((q) => q[0] === pb[0]) ?? pb;
-      const jump = Math.abs(pb[1] - pa[1]) > 40 || Math.abs(pb[2] - pa[2]) > 40; // respawn teleport
-      act.x = jump ? pb[1] : pa[1] + (pb[1] - pa[1]) * k;
-      act.y = jump ? pb[2] : pa[2] + (pb[2] - pa[2]) * k;
-      act.vx = pb[3]; act.vy = pb[4];
-      const fl = pb[5];
+      const p = act && track.sample(st);
+      if (!act || !p) continue;
+      if (p.events) this.view.events(act, p.events & ~EV_FINISH);
+      act.x = p.x; act.y = p.y; act.vx = p.vx; act.vy = p.vy;
+      const fl = p.flags;
       act.grounded = (fl & 1) !== 0; act.face = fl & 2 ? -1 : 1; act.dead = (fl & 4) !== 0; act.finished = (fl & 8) !== 0;
       act.dashing = (fl & 32) !== 0;
       act.drafting = (fl & 64) !== 0;
     }
   }
 
+  /** Current playback delay per remote racer in ticks (diagnostics). */
+  delays(): number[] { return [...this.tracks.values()].map((t) => Math.round(t.delay * 10) / 10); }
+
   /** Other racers as of the latest snapshot, extrapolated to `st` (for draft prediction). */
   private remoteBodies(st: number): DraftBody[] {
     const out: DraftBody[] = [];
-    const snap = this.snaps[this.snaps.length - 1];
+    const snap = this.lastSnap;
     if (!snap) {
       // before the first snapshot everyone is on the start line
       for (const p of this.start.players) {
