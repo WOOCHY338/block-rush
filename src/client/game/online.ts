@@ -370,7 +370,9 @@ export class OnlineRace {
     const rows: LiveRow[] = this.start.players.map((p) => {
       const a = this.view.actors.get(p.id);
       const f = this.finishes.find((x) => x.userId === p.id);
-      const x = p.id === this.selfId ? this.me.x : a?.x ?? 0;
+      // the others are drawn a little late: compare where they are now, or everyone sees themselves ahead
+      const late = Math.min(12, this.tracks.get(p.id)?.delay ?? 0);
+      const x = p.id === this.selfId ? this.me.x : a ? a.x + a.vx * late : 0;
       return { id: p.id, nickname: p.nickname, rank: f ? f.rank : null, progress: f ? 1 : Math.max(0, Math.min(0.999, (x - this.level.startX + 8) / Math.max(1, fx - this.level.startX))), self: p.id === this.selfId, connected: connected.has(p.id) };
     });
     rows.sort((p, q) => (p.rank ?? 99) - (q.rank ?? 99) || q.progress - p.progress);
