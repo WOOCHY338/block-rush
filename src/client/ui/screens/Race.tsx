@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Btn, Icon, Avatar, fmtMs } from '../common.tsx';
+import { Btn, Icon, Avatar, fmtMs, OfficialMark } from '../common.tsx';
 import { GameHost } from '../game/GameHost.tsx';
 import { useApp, go, setState, leaveRoom, selfId } from '../../state/app.ts';
 import { GameView } from '../../game/view.ts';
@@ -18,7 +18,7 @@ export function ResultsTable({ result, myId }: { result: RaceResult; myId: strin
           <span className={'rk r' + (r.finished ? r.rank : 0)}>{r.finished ? r.rank : '-'}</span>
           <Avatar look={r.look} scale={2} anim={r.finished && r.rank === 1 ? 'win' : 'idle'} animate={r.finished && r.rank === 1} />
           <span className="col" style={{ gap: 0 }}>
-            <span className={r.userId === myId ? 'gold' : ''}>{r.nickname}</span>
+            <span className={r.userId === myId ? 'gold' : ''}>{r.nickname}<OfficialMark id={r.userId} /></span>
             <span className="small muted">{r.finished ? (r.rank === 1 ? '우승' : `${r.rank}위 완주`) : '미완주 (공동 최하위)'}</span>
           </span>
           <span style={{ fontFamily: 'var(--f-mono)', fontSize: 14 }} className={r.finished ? '' : 'dim'}>{r.finished ? fmtMs(r.ms) : 'DNF'}</span>
@@ -147,7 +147,7 @@ export function RaceScreen() {
             <div key={r.id} className={'r' + (r.self ? ' me' : '') + (r.rank ? ' fin' : '')} style={{ opacity: r.connected ? 1 : 0.5 }}>
               <span className={r.rank === 1 ? 'gold' : ''} style={{ fontFamily: 'var(--f-big)' }}>{r.rank ?? i + 1}</span>
               <span className="col" style={{ gap: 2, minWidth: 0 }}>
-                <span className="ell small">{r.nickname}</span>
+                <span className="ell small">{r.nickname}<OfficialMark id={r.id} /></span>
                 <span className="bar"><i style={{ width: `${Math.round(r.progress * 100)}%`, background: r.rank ? 'var(--good)' : undefined }} /></span>
               </span>
               <span className="p small" style={{ textAlign: 'right' }}>{r.rank ? '완주' : r.connected ? `${Math.round(r.progress * 100)}%` : '끊김'}</span>

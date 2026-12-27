@@ -39,7 +39,9 @@ export interface MapPage {
   more: boolean;
 }
 
-export interface RecordRow { userId: string; nickname: string; ms: number; look: Look | null }
+export interface RecordRow { userId: string; nickname: string; ms: number; look: Look | null; /** Input replay, top REPLAY_RANKS only. */ inputs?: string }
+/** Ranks whose replay can be watched and raced as a ghost. */
+export const REPLAY_RANKS = 3;
 export interface RunResult { ms: number; personalBest: boolean; reward: RaceReward | null; me: MePayload; records: RecordRow[] }
 export interface Counters { jumps?: number; pads?: number; checkpoints?: number }
 export interface Creator { id: string; nickname: string; maps: number; likes: number; plays: number }
@@ -172,7 +174,7 @@ function lsSet(key: string, v: unknown): boolean {
 // Offline (localStorage)
 
 interface LocalMap extends MapFull { remoteUpdatedAt?: string }
-interface LocalRun { mapId: string; ms: number; day: string }
+interface LocalRun { mapId: string; ms: number; day: string; inputs?: string }
 interface LocalDb { profile: Profile | null; maps: LocalMap[]; likes: string[]; runs: LocalRun[]; stats: Record<string, { plays: number }> }
 
 const LKEY = 'br.offline.v1';
@@ -235,7 +237,8 @@ export class LocalBackend implements Backend {
     const p = this.db.profile;
     const runs = this.db.runs.filter((r) => r.mapId === mapId);
     if (!p || !runs.length) return [];
-    return [{ userId: p.id, nickname: p.nickname, ms: Math.min(...runs.map((r) => r.ms)), look: p.look }];
+    const best = runs.reduce((a, r) => (r.ms < a.ms ? r : a));
+    return [{ userId: p.id, nickname: p.nickname, ms: best.ms, look: p.look, inputs: best.inputs }];
   }
 
   hasAccount() { return !!this.db.profile; }
@@ -389,7 +392,12 @@ export class LocalBackend implements Backend {
     const p = this.prof();
     applyPlayCounters(p, counters, Date.now());
     if (m.status === 'published') {
-      this.db.runs.push({ mapId: id, ms, day });
+      const run: LocalRun = { mapId: id, ms, day };
+      if (personalBest) { // only the best run keeps its replay
+        for (const r of mine) delete r.inputs;
+        run.inputs = inputs;
+      }
+      this.db.runs.push(run);
       reward = applySoloClear(p, firstToday, Date.now());
     }
     this.save();
@@ -994,7 +1002,7 @@ export class SupabaseBackend implements Backend {
         }
         if (!good) continue;
         const pr = Array.isArray(x.profiles) ? x.profiles[0] : x.profiles;
-        rows.push({ userId: x.user_id, nickname: pr?.nickname ?? '알 수 없음', ms: x.ms, look: pr?.look ? sanitizeLook(pr.look, ALL_ITEMS) : null });
+        rows.push({ userId: x.user_id, nickname: pr?.nickname ?? '알 수 없음', ms: x.ms, look: pr?.look ? sanitizeLook(pr.look, ALL_ITEMS) : null, inputs: rows.length < REPLAY_RANKS ? x.inputs : undefined });
       }
       if (found.length < 10) break;
     }

@@ -55,9 +55,13 @@ export function GameHost({ create, onFrame }: { create: (el: HTMLDivElement) => 
   );
 }
 
-export function TouchControls({ input }: { input: Input }) {
+export function touchShown(): boolean {
   const mode = settings.get().touch;
-  const show = mode === 'on' || (mode === 'auto' && isTouchDevice());
+  return mode === 'on' || (mode === 'auto' && isTouchDevice());
+}
+
+export function TouchControls({ input }: { input: Input }) {
+  const show = touchShown();
   const [bits, setBits] = useState(0);
   if (!show) return null;
   const bind = (bit: number) => ({

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TopBar, Btn, Icon, Diff, MapThumb, fmtMs, fmtNum, fmtDate } from '../common.tsx';
+import { TopBar, Btn, Icon, Diff, MapThumb, fmtMs, fmtNum, fmtDate, OfficialMark } from '../common.tsx';
 import { useApp, go, toast, errText } from '../../state/app.ts';
 import type { MapSummary } from '../../../shared/protocol.ts';
 import { DIFFICULTY_NAMES, THEME_NAMES } from '../../../shared/tiles.ts';
@@ -27,7 +27,7 @@ export function MapCard({ m, onClick }: { m: MapSummary; onClick: () => void }) 
           {m.status === 'published' && !m.isPublic && <span className="badge-private">비공개</span>}
         </div>
         <div className="row small muted" style={{ gap: 8 }}>
-          <span className="ell grow">{m.authorName}</span>
+          <span className="ell grow">{m.authorName}<OfficialMark id={m.authorId} /></span>
           <Diff d={m.difficulty} />
         </div>
         <div className="row" style={{ gap: 10 }}>
@@ -112,7 +112,7 @@ export function MapBrowser() {
               {creators.map((c, i) => (
                 <div key={c.id} className="list-row" style={{ gridTemplateColumns: '40px 1fr 80px 80px 80px' }} onClick={() => go({ name: 'profile', userId: c.id })}>
                   <span className={i < 3 ? 'gold' : 'muted'} style={{ fontFamily: 'var(--f-big)' }}>{i + 1}</span>
-                  <span>{c.nickname}</span>
+                  <span>{c.nickname}<OfficialMark id={c.id} /></span>
                   <span>{c.maps}</span>
                   <span className="row" style={{ gap: 4 }}><Icon name="heart" scale={1} />{c.likes}</span>
                   <span>{fmtNum(c.plays)}</span>

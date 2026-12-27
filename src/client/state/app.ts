@@ -20,7 +20,8 @@ export type Screen =
   | { name: 'maps' }
   | { name: 'map'; id: string }
   | { name: 'editor'; id?: string | null }
-  | { name: 'solo'; id: string }
+  | { name: 'solo'; id: string; ghost?: string }
+  | { name: 'replay'; id: string; userId: string }
   | { name: 'profile'; userId?: string }
   | { name: 'tutorial' }
   | { name: 'shop' }

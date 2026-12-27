@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Btn, Icon, Logo, Avatar } from '../common.tsx';
+import { Btn, Icon, Logo, Avatar, OfficialMark } from '../common.tsx';
 import { useApp, go, setState } from '../../state/app.ts';
 import { levelFromXp, type Look } from '../../../shared/cosmetics.ts';
 import { getTileSprite } from '../../game/art/world.ts';
@@ -87,7 +87,7 @@ export function Menu() {
       <div className="topbar">
         <div className="title" style={{ gap: 10 }}>
           <Avatar look={me.profile.look} scale={1} />
-          <span>{me.profile.nickname}</span>
+          <span>{me.profile.nickname}<OfficialMark id={me.profile.id} label /></span>
           <span className="chip">Lv.{lv.level}</span>
           {backend?.isAdmin() && <span className="chip gold" title="모든 아이템이 열려 있어요">관리자</span>}
           <span className="prog xp hide-sm" style={{ width: 90 }} title={`경험치 ${lv.into}/${lv.need}`}><i style={{ width: `${(lv.into / lv.need) * 100}%` }} /></span>

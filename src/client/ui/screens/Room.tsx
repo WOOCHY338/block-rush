@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { TopBar, Btn, Icon, Diff, Avatar, MapThumb, Modal } from '../common.tsx';
+import { TopBar, Btn, Icon, Diff, Avatar, MapThumb, Modal, OfficialMark } from '../common.tsx';
 import { useApp, go, toast, leaveRoom, selfId } from '../../state/app.ts';
 import { net } from '../../net/socket.ts';
 import { MapPicker } from './Lobby.tsx';
@@ -119,7 +119,7 @@ export function RoomScreen() {
           <div className="chat-log" ref={logRef}>
             {chat.map((m, i) => (
               <div key={m.id + ':' + i} className={m.from ? (m.fromId === myId ? 'me' : '') : 'sys'}>
-                {m.from ? <><span className="who">{m.from}</span> <span style={{ userSelect: 'text' }}>{m.text}</span></> : <>· {m.text}</>}
+                {m.from ? <><span className="who">{m.from}<OfficialMark id={m.fromId} /></span> <span style={{ userSelect: 'text' }}>{m.text}</span></> : <>· {m.text}</>}
               </div>
             ))}
           </div>
@@ -138,7 +138,7 @@ export function RoomScreen() {
                   {m.host && <span className="crown"><Icon name="crown" /></span>}
                   <span className="lv">Lv.{m.level}</span>
                   <Avatar look={m.look} scale={3} animate={m.ready} anim={m.ready ? 'win' : 'idle'} />
-                  <span className={'nick ell' + (m.id === myId ? ' gold' : '')}>{m.nickname}</span>
+                  <span className={'nick ell' + (m.id === myId ? ' gold' : '')}>{m.nickname}<OfficialMark id={m.id} /></span>
                   {!m.connected ? <span className="state dc">연결 끊김</span> : m.host ? <span className="state h">방장</span> : m.ready ? <span className="state r">준비 완료</span> : <span className="state w">대기 중</span>}
                   {isHost && m.id !== myId && (
                     <span className="actions">

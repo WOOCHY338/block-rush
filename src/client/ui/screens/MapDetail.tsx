@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { TopBar, Btn, Icon, Diff, MapThumb, fmtMs, fmtDate, Avatar } from '../common.tsx';
+import { TopBar, Btn, Icon, Diff, MapThumb, fmtMs, fmtDate, Avatar, OfficialMark } from '../common.tsx';
 import { useApp, go, toast, errText, setMe } from '../../state/app.ts';
 import type { MapFull } from '../../../shared/protocol.ts';
-import type { RecordRow } from '../../net/backend.ts';
+import { REPLAY_RANKS, type RecordRow } from '../../net/backend.ts';
 import { DIFFICULTY_NAMES, THEME_NAMES, BGM_NAMES } from '../../../shared/tiles.ts';
 import { net } from '../../net/socket.ts';
 import { audio } from '../../game/audio/audio.ts';
@@ -56,7 +56,7 @@ export function MapDetail({ id }: { id: string }) {
                 {map.status === 'draft' && <span className="badge-draft">임시저장</span>}
               </div>
               <div className="row small" style={{ gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
-                <a href="#" className="cyan" onClick={(e) => { e.preventDefault(); if (!map.official) go({ name: 'profile', userId: map.authorId }); }}>{map.authorName}</a>
+                <a href="#" className="cyan" onClick={(e) => { e.preventDefault(); if (!map.official) go({ name: 'profile', userId: map.authorId }); }}>{map.authorName}<OfficialMark id={map.authorId} /></a>
                 <span className="row" style={{ gap: 4 }}><Diff d={map.difficulty} />{DIFFICULTY_NAMES[map.difficulty]}</span>
                 <span className="muted">{THEME_NAMES[map.theme]}</span>
                 <span className="muted row" style={{ gap: 4 }}><Icon name="music" scale={1} />{BGM_NAMES[map.bgm]}</span>
@@ -95,8 +95,14 @@ export function MapDetail({ id }: { id: string }) {
                 <div key={r.userId} className="list-row" style={{ gridTemplateColumns: '24px 28px 1fr auto', cursor: 'default' }}>
                   <span className={i === 0 ? 'gold' : i < 3 ? '' : 'muted'} style={{ fontFamily: 'var(--f-big)' }}>{i + 1}</span>
                   {r.look ? <Avatar look={r.look} scale={1} /> : <span />}
-                  <span className={'ell' + (r.userId === me?.profile.id ? ' green' : '')}>{r.nickname}</span>
+                  <span className={'ell' + (r.userId === me?.profile.id ? ' green' : '')}>{r.nickname}<OfficialMark id={r.userId} /></span>
                   <span style={{ fontFamily: 'var(--f-mono)' }}>{fmtMs(r.ms)}</span>
+                  {i < REPLAY_RANKS && r.inputs && (
+                    <span className="row" style={{ gridColumn: '3 / -1', gap: 6 }}>
+                      <Btn size="sm" icon="play" onClick={() => go({ name: 'replay', id: map.id, userId: r.userId })}>리플레이</Btn>
+                      <Btn size="sm" icon="bolt" onClick={() => go({ name: 'solo', id: map.id, ghost: r.userId })}>고스트 대결</Btn>
+                    </span>
+                  )}
                 </div>
               ))}
             </div>

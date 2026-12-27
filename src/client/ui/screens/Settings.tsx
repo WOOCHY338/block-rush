@@ -60,6 +60,7 @@ export function SettingsScreen() {
               <Check on={s.flash} onChange={(v) => settings.set({ flash: v })}>화면 번쩍임 효과</Check>
               <Check on={s.afterimage} onChange={(v) => settings.set({ afterimage: v })}>고속 이동 잔상</Check>
               <Check on={s.names} onChange={(v) => settings.set({ names: v })}>다른 플레이어 이름 표시</Check>
+              <Check on={s.keys} onChange={(v) => settings.set({ keys: v })}>키뷰어 표시 (혼자 달리기 · 리플레이)</Check>
               <Check on={s.fps} onChange={(v) => settings.set({ fps: v })}>FPS 표시</Check>
               <div className="row"><span className="label" style={{ width: 90 }}>시야</span><div className="seg"><Btn size="sm" on={s.zoom === 'near'} onClick={() => settings.set({ zoom: 'near' })}>기본</Btn><Btn size="sm" on={s.zoom === 'far'} onClick={() => settings.set({ zoom: 'far' })}>넓게</Btn></div></div>
               <div className="row"><span className="label" style={{ width: 90 }}>터치 버튼</span><div className="seg">{(['auto', 'on', 'off'] as const).map((m) => <Btn key={m} size="sm" on={s.touch === m} onClick={() => settings.set({ touch: m })}>{m === 'auto' ? '자동' : m === 'on' ? '항상' : '끄기'}</Btn>)}</div></div>

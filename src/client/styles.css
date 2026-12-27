@@ -249,6 +249,8 @@ h3 { font-size: 12px; color: var(--text2); }
 .diff i.on { background: var(--accent2); }
 .diff.d4 i.on, .diff.d5 i.on { background: var(--bad); }
 .badge-official { font-size: 12px; padding: 0 5px 1px; background: var(--accent); color: #0b1626; }
+.mark-official { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; vertical-align: middle; margin-left: 4px; height: 16px; font-size: 12px; background: var(--accent); color: #0b1626; }
+.mark-official.wide { padding-right: 5px; }
 .badge-draft { font-size: 12px; padding: 0 5px 1px; background: var(--panel3); color: var(--text2); }
 .badge-private { font-size: 12px; padding: 0 5px 1px; background: var(--bad-d); color: var(--text); }
 
@@ -322,6 +324,17 @@ h3 { font-size: 12px; color: var(--text2); }
 .tut-text { font-size: 15px; word-break: keep-all; }
 .tut-keys { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
 .kbd.big { font-size: 16px; padding: 2px 10px 4px; color: var(--accent); }
+@media (max-width: 980px) { .hud-ghost + .hud-box { display: none; } }
+.keyviews { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; gap: 14px; pointer-events: none; }
+.keyviews.above { bottom: 62px; }
+.keyview { opacity: 0.9; }
+.keyview .who { text-align: center; max-width: 170px; margin-bottom: 4px; text-shadow: 1px 1px 0 var(--line); }
+.keyview .keys { display: flex; gap: 6px; }
+.keyview .k { min-width: 30px; height: 28px; padding: 0 4px; display: grid; place-items: center; font-size: 13px; color: var(--text2); background: rgba(11, 15, 25, 0.78); box-shadow: 0 0 0 2px var(--line); }
+.keyview .k.wide { min-width: 42px; }
+.keyview .k.on { background: var(--accent); color: #0b1626; }
+.replay-bar { position: absolute; left: 12px; right: 12px; bottom: 10px; display: flex; gap: 10px; align-items: center; padding: 6px 10px; background: rgba(11, 15, 25, 0.86); box-shadow: 0 0 0 2px var(--line); }
+.replay-bar input[type=range] { accent-color: var(--accent); min-width: 60px; }
 .hud-bottom { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 8px; align-items: center; color: var(--text2); }
 .touch { position: absolute; inset: auto 0 0 0; height: 150px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 20px 22px; pointer-events: none; }
 .touch .pad { pointer-events: auto; width: 76px; height: 76px; background: rgba(25, 36, 58, 0.7); box-shadow: 0 0 0 2px var(--line); display: grid; place-items: center; touch-action: none; }

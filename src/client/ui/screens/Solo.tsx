@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Btn, Icon, fmtMs } from '../common.tsx';
-import { GameHost } from '../game/GameHost.tsx';
+import { GameHost, touchShown } from '../game/GameHost.tsx';
+import { KeyViewer } from '../game/KeyViewer.tsx';
+import { settings } from '../../state/settings.ts';
+import { defaultLook } from '../../../shared/cosmetics.ts';
+import type { Recording } from '../../game/replay.ts';
 import { useApp, go, back, toast, errText, setMe } from '../../state/app.ts';
 import type { MapFull } from '../../../shared/protocol.ts';
 import { Level } from '../../../shared/map.ts';
@@ -9,11 +13,12 @@ import { LocalRun, type RunStats } from '../../game/local.ts';
 import { audio } from '../../game/audio/audio.ts';
 import type { RunResult } from '../../net/backend.ts';
 
-export function SoloScreen({ id }: { id: string }) {
+export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
   const backend = useApp((s) => s.backend);
   const me = useApp((s) => s.me);
   const [map, setMap] = useState<MapFull | null>(null);
   const [best, setBest] = useState<number | null>(null);
+  const [ghost, setGhost] = useState<Recording | null>(null);
   const runRef = useRef<LocalRun | null>(null);
   const [paused, setPaused] = useState(false);
   const [result, setResult] = useState<{ ms: number; stats: RunStats; server: RunResult | null; pending: boolean } | null>(null);
@@ -24,6 +29,9 @@ export function SoloScreen({ id }: { id: string }) {
   useEffect(() => {
     if (!backend) return;
     backend.getMap(id).then((r) => {
+      const g = ghostId ? r.records.find((x) => x.userId === ghostId && x.inputs) : undefined;
+      if (g) setGhost({ userId: g.userId, nickname: g.nickname, look: g.look ?? defaultLook(0), ms: g.ms, inputs: g.inputs! });
+      else if (ghostId) toast('고스트를 불러오지 못했어요. 순위가 바뀌었을 수 있어요.', 'bad');
       setMap(r.map);
       const mine = r.records.find((x) => x.userId === me?.profile.id);
       setBest(mine?.ms ?? null);
@@ -90,7 +98,7 @@ export function SoloScreen({ id }: { id: string }) {
         create={(el) => {
           const level = new Level(map.data);
           const view = new GameView(el, level, map.theme);
-          const run = new LocalRun(view, level, { airJumps: map.airJumps, dashes: (map as { dashes?: number }).dashes ?? 0, look: me.profile.look, name: me.profile.nickname, countdown: true, onFinish: (r) => void onFinish(r) });
+          const run = new LocalRun(view, level, { airJumps: map.airJumps, dashes: (map as { dashes?: number }).dashes ?? 0, look: me.profile.look, name: me.profile.nickname, countdown: true, ghost, onFinish: (r) => void onFinish(r) });
           runRef.current = run;
           return { view, input: run.input, frame: (dt) => run.frame(dt), destroy: () => run.destroy() };
         }}
@@ -107,12 +115,18 @@ export function SoloScreen({ id }: { id: string }) {
         <div className="hud-top">
           <div className="hud-box hud-map">
             <span className="n">{map.name}</span>
-            <span className="small muted">{map.authorName} · 혼자 달리기</span>
+            <span className="small muted">{map.authorName} · {ghost ? '고스트 대결' : '혼자 달리기'}</span>
           </div>
           <div className="hud-box">
             <div className="small muted">기록</div>
             <span className="hud-time" ref={timeRef}>00:00.00</span>
           </div>
+          {ghost && (
+            <div className="hud-box hud-ghost">
+              <div className="small muted ell" style={{ maxWidth: 110 }}>고스트 {ghost.nickname}</div>
+              <span className="hud-time cyan" style={{ fontSize: 16 }}>{fmtMs(ghost.ms)}</span>
+            </div>
+          )}
           <div className="hud-box">
             <div className="small muted">내 최고</div>
             <span className="hud-time" style={{ fontSize: 16 }}>{fmtMs(best)}</span>
@@ -127,6 +141,12 @@ export function SoloScreen({ id }: { id: string }) {
         </div>
         {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
         <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Shift</span>러시 대시 <span className="kbd">Esc</span>일시정지</div>
+        {settings.get().keys && !touchShown() && (
+          <div className="keyviews">
+            <KeyViewer label={ghost ? '나' : undefined} bits={() => runRef.current?.input.bits() ?? 0} />
+            {ghost && <KeyViewer label={`고스트 ${ghost.nickname}`} bits={() => { const r = runRef.current; return r?.ghost && r.countdownLeft <= 0 ? r.ghost.bits() : 0; }} />}
+          </div>
+        )}
         {paused && !result && (
           <div className="modal-bg">
             <div className="px col" style={{ padding: 18, width: 280, gap: 10 }}>
@@ -143,6 +163,7 @@ export function SoloScreen({ id }: { id: string }) {
             <div className="px col" style={{ padding: 20, width: 340, gap: 12, alignItems: 'center' }}>
               <div className="banner" style={{ position: 'static', transform: 'none', padding: 0 }}><div className="big">완주!</div></div>
               <div className="hud-time" style={{ fontSize: 30 }}>{fmtMs(result.ms)}</div>
+              {ghost && <div className={result.ms < ghost.ms ? 'gold' : 'muted'}>{result.ms === ghost.ms ? '고스트와 동시에 들어왔어요!' : `고스트보다 ${(Math.abs(result.ms - ghost.ms) / 1000).toFixed(2)}초 ${result.ms < ghost.ms ? '빨랐어요!' : '늦었어요'}`}</div>}
               {result.pending && <div className="small muted">서버에서 기록 검증 중...</div>}
               {result.server?.personalBest && map.status === 'published' && <div className="gold">새로운 개인 최고 기록!</div>}
               {map.status !== 'published' && <div className="small muted">임시저장 맵은 기록이 저장되지 않아요.</div>}

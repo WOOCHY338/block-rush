@@ -7,10 +7,12 @@ export interface Settings {
   touch: 'auto' | 'on' | 'off';
   names: boolean;
   fps: boolean;
+  /** Key viewer (solo runs, ghost races and replays). */
+  keys: boolean;
 }
 
 const KEY = 'br.settings';
-const DEFAULTS: Settings = { shake: true, flash: true, afterimage: true, zoom: 'near', touch: 'auto', names: true, fps: false };
+const DEFAULTS: Settings = { shake: true, flash: true, afterimage: true, zoom: 'near', touch: 'auto', names: true, fps: false, keys: true };
 
 let cur: Settings = DEFAULTS;
 try { cur = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { cur = DEFAULTS; }

@@ -11,9 +11,16 @@ import { back, useApp, go } from '../state/app.ts';
 import { thumbURL } from '../game/thumb.ts';
 import type { MapSummary } from '../../shared/protocol.ts';
 import { levelFromXp } from '../../shared/cosmetics.ts';
+import { isOfficialAccount } from '../../shared/official.ts';
 
 export function Icon({ name, scale = 2, tint, className }: { name: UiIcon; scale?: number; tint?: string; className?: string }) {
   return <img className={className} src={iconURL(name, scale, tint)} width={16 * scale} height={16 * scale} alt="" draggable={false} />;
+}
+
+/** Check mark after the nickname of an official account (nothing for everyone else). */
+export function OfficialMark({ id, label }: { id: string | null | undefined; label?: boolean }) {
+  if (!isOfficialAccount(id)) return null;
+  return <span className={'mark-official' + (label ? ' wide' : '')} role="img" aria-label="공식 계정" title="BLOCK RUSH 공식 계정"><Icon name="check" scale={1} tint="#0b1626" />{label && '공식'}</span>;
 }
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -206,6 +213,7 @@ export function TopBar({ title, icon, right, onBack }: { title: ReactNode; icon?
             <Avatar look={me.profile.look} scale={1} />
             <span>Lv.{levelFromXp(me.profile.xp).level}</span>
             <span className="ell" style={{ maxWidth: 90 }}>{me.profile.nickname}</span>
+            <OfficialMark id={me.profile.id} />
           </button>
         </>
       )}

@@ -8,6 +8,7 @@ import {
   beatPhase, beatLeft, isGone, crumbleAt, type PlayerState,
 } from '../../shared/physics.ts';
 import { colorOf, type Look } from '../../shared/cosmetics.ts';
+import { isOfficialAccount } from '../../shared/official.ts';
 import { getTileSprite, computeMask, getCheckpointSprite, getFinishSprite, getPadSprite, drawMover, drawBackground, themeInfo, getGimmickSprite, type GimmickLook } from './art/world.ts';
 import { getCharFrame, CHAR_W, CHAR_H, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from './art/character.ts';
 import { audio } from './audio/audio.ts';
@@ -676,19 +677,27 @@ export class GameView {
   }
 
   private drawName(ctx: CanvasRenderingContext2D, a: Actor, cx: number, cy: number) {
-    if (a.self && this.actors.size === 1) return;
+    if (!a.name || (a.self && this.actors.size === 1)) return;
     const x = Math.round(a.x + PHYS.W / 2) - cx;
     const y = Math.round(a.y) - cy - 14;
     if (x < -40 || x > this.vw + 40 || y < -10 || y > this.vh + 10) return;
     ctx.font = '8px Galmuri7, monospace';
     ctx.textBaseline = 'top';
     const label = a.rank ? `${a.rank}등 ${a.name}` : a.name;
-    const w = Math.ceil(ctx.measureText(label).width) + 4;
+    const mark = isOfficialAccount(a.id) ? 10 : 0; // room for the official check mark
+    const w = Math.ceil(ctx.measureText(label).width) + 4 + mark;
     ctx.globalAlpha = a.self ? 0.9 : 0.75;
     ctx.fillStyle = '#101522';
     ctx.fillRect(x - Math.round(w / 2), y - 1, w, 9);
     ctx.fillStyle = a.self ? '#ffd65c' : '#f2f5fa';
     ctx.fillText(label, x - Math.round(w / 2) + 2, y);
+    if (mark) {
+      const mx = x - Math.round(w / 2) + w - 9;
+      ctx.fillStyle = '#55ddf5';
+      ctx.fillRect(mx, y - 1, 9, 9);
+      ctx.fillStyle = '#0b1626';
+      for (const [px, py] of [[1, 3], [2, 4], [3, 5], [4, 4], [5, 3], [6, 2], [7, 1]]) ctx.fillRect(mx + px, y - 1 + py, 1, 2);
+    }
     ctx.globalAlpha = 1;
   }
 

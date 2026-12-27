@@ -7,6 +7,7 @@ import {
 import type { Look } from '../../shared/cosmetics.ts';
 import { GameView, type Actor } from './view.ts';
 import { Input } from './input.ts';
+import { ReplayRunner, type Recording } from './replay.ts';
 import { audio } from './audio/audio.ts';
 
 export interface RunStats {
@@ -28,6 +29,8 @@ export interface LocalRunOpts {
   startAt?: { x: number; y: number } | null;
   /** Tutorial: draft context for this tick (the coach running ahead). Never set for recorded runs. */
   draft?: (s: PlayerState) => DraftCtx;
+  /** Recorded run to race against: runs in lockstep, never touches the player. */
+  ghost?: Recording | null;
   /** Called with every tick's simulation events. */
   onEvents?: (ev: number, s: PlayerState) => void;
   onFinish: (r: { inputs: string; ticks: number; stats: RunStats; valid: boolean }) => void;
@@ -40,6 +43,8 @@ export class LocalRun {
   private opts: LocalRunOpts;
   state!: PlayerState;
   private actor!: Actor;
+  readonly ghost: ReplayRunner | null;
+  private ghostActor: Actor | null = null;
   private prev = { x: 0, y: 0 };
   private acc = 0;
   tick = 0;
@@ -55,6 +60,7 @@ export class LocalRun {
     this.view = view;
     this.level = level;
     this.opts = opts;
+    this.ghost = opts.ghost ? new ReplayRunner(level, opts.ghost.inputs, opts.airJumps, opts.dashes ?? 0) : null;
     this.input.attach();
     this.reset();
   }
@@ -71,7 +77,12 @@ export class LocalRun {
       this.state.cpY = this.opts.startAt.y;
     }
     this.view.actors.clear();
-    this.actor = this.view.addActor('self', this.opts.look, this.opts.name, true);
+    if (this.ghost && this.opts.ghost) {
+      const g = this.opts.ghost;
+      this.ghost.reset();
+      this.ghostActor = this.view.addActor('ghost:' + g.userId, g.look, `고스트 ${g.nickname}`, false);
+    }
+    this.actor = this.view.addActor('self', this.opts.look, this.ghost ? '' : this.opts.name, true);
     this.view.follow = 'self';
     this.view.world = this.state;
     this.view.dashCap = this.opts.dashes ?? 0;
@@ -95,6 +106,7 @@ export class LocalRun {
     a.dashing = s.dashT > 0;
     a.drafting = s.draftT > 0;
     this.view.world = s;
+    if (this.ghost && this.ghostActor) this.ghost.sync(this.ghostActor, alpha);
   }
 
   frame(dt: number) {
@@ -114,6 +126,7 @@ export class LocalRun {
       const bits = this.finished ? 0 : this.input.bits();
       if (!this.finished) this.rec.push(bits);
       const ev = step(this.level, this.state, bits, this.tick, this.opts.airJumps, this.opts.dashes ?? 0, this.opts.draft?.(this.state));
+      this.ghost?.step();
       this.tick++;
       this.view.tick = this.tick;
       if (!this.finished) this.stats.ticks = this.tick;

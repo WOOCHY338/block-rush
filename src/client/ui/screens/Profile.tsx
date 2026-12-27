@@ -1,6 +1,6 @@
 // Profile: character customization (own), level / stats, room preview, published maps.
 import { useEffect, useState } from 'react';
-import { Btn, Icon, TopBar, Modal, fmtDate } from '../common.tsx';
+import { Btn, Icon, TopBar, Modal, fmtDate, OfficialMark } from '../common.tsx';
 import { boot } from '../../boot.ts';
 import type { Backend } from '../../net/backend.ts';
 import { LookPreview } from '../game/LookPreview.tsx';
@@ -72,7 +72,7 @@ export function Profile({ userId }: { userId?: string }) {
             <div className="row" style={{ alignItems: 'flex-end' }}>
               <div className="col grow" style={{ gap: 2 }}>
                 <span className="small muted">Lv.{p.level}</span>
-                <h2 style={{ margin: 0 }}>{p.nickname}</h2>
+                <h2 style={{ margin: 0 }}>{p.nickname}<OfficialMark id={p.id} label /></h2>
                 <span className="small muted">{fmtDate(p.createdAt)} 가입</span>
               </div>
               {own && <Btn size="sm" icon="settings" onClick={() => go({ name: 'settings' })}>닉네임 변경</Btn>}
