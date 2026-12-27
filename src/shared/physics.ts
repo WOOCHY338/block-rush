@@ -31,6 +31,8 @@ export const EV_BOOST = 8192;
 export const EV_CRUMBLE = 16384;
 /** Draft (slipstream) boost kicked in this tick (multiplayer races only). */
 export const EV_DRAFT = 32768;
+/** Start dash (출발 대시) kicked in. */
+export const EV_START = 65536;
 
 export const P = {
   W: 10,
@@ -69,7 +71,7 @@ export const P = {
 };
 
 /**
- * Draft (차지 대시) + mild catch-up for multiplayer races. Only active when step() gets a
+ * Draft (차지 대시) + catch-up (추격 부스트) for multiplayer races. Only active when step() gets a
  * DraftCtx (the race host / online client pass one; solo, records, verifyRun and the solver never do).
  */
 export const DRAFT = {
@@ -86,17 +88,18 @@ export const DRAFT = {
   TICKS: 72, // boost length (1.2 s)
   MULT: 1.35, // max run speed multiplier while boosted (2.75 → 3.71 px/tick)
   CD: 90, // cooldown after a boost (1.5 s) before the gauge can fill again
-  /** catch-up (rubber band): back half of the field, this far behind the leader in progress */
-  CATCHUP_FROM: 25 * TILE,
-  CATCHUP_RANGE: 35 * TILE, // full strength at 60 tiles behind
-  CATCHUP_SPEED: 0.07, // +7 % max run speed at full strength
+  /** catch-up: everyone behind the leader runs faster the further back they are, so beginners stay in the race */
+  CATCHUP_FROM: 8 * TILE,
+  CATCHUP_RANGE: 52 * TILE, // full strength at 60 tiles behind
+  CATCHUP_SPEED: 0.25, // +25 % max run speed at full strength
+  CATCHUP_STEPS: 25, // strength moves in steps (1 % speed each), so client and host rarely disagree
 };
 
 /** Per-tick multiplayer context for the draft system, decided by whoever runs the race. */
 export interface DraftCtx {
   /** another racer is in slipstream range ahead */
   near: boolean;
-  /** catch-up strength 0..1 (0 for the front half of the field) */
+  /** catch-up strength 0..1 (0 for the leader and anyone close behind) */
   catchup: number;
 }
 
@@ -120,22 +123,36 @@ export function draftContext(level: Level, me: DraftBody, others: DraftBody[]): 
   const prog = (b: DraftBody) => (b.finished ? Math.max(level.finishX, b.x) : b.x);
   const mine = prog(me);
   let lead = mine;
-  let ahead = 0;
   for (const o of others) {
     const p = prog(o);
     if (p > lead) lead = p;
-    if (p > mine) ahead++;
     if (near || me.dead || o.dead || o.finished) continue;
     const dx = o.x - me.x;
     if (dx >= DRAFT.MIN_DX && dx <= DRAFT.MAX_DX && Math.abs(o.y - me.y) <= DRAFT.MAX_DY) near = true;
   }
-  let catchup = 0;
-  const n = others.length + 1;
-  if (ahead >= Math.ceil(n / 2)) {
-    const k = (lead - mine - DRAFT.CATCHUP_FROM) / DRAFT.CATCHUP_RANGE;
-    catchup = k <= 0 ? 0 : k >= 1 ? 1 : Math.floor(k * 100) / 100;
-  }
+  const k = (lead - mine - DRAFT.CATCHUP_FROM) / DRAFT.CATCHUP_RANGE;
+  const catchup = k <= 0 ? 0 : k >= 1 ? 1 : Math.floor(k * DRAFT.CATCHUP_STEPS) / DRAFT.CATCHUP_STEPS;
   return near || catchup ? { near, catchup } : NO_DRAFT;
+}
+
+/**
+ * Start dash (출발 대시): the charge 0..MAX collected during the countdown travels inside the first
+ * two inputs of a run, so replays, ghosts and the race host need no extra data. Left + right
+ * together never comes from real keys (they cancel out), so it marks such an input; its jump and
+ * dash bits hold two bits of the charge (tick 0 = high, tick 1 = low). The speed is plain extra
+ * momentum that bleeds off like that of a boost panel.
+ */
+export const START_DASH = { MAX: 15, STEP: 0.25 }; // full charge: 2.75 + 3.75 = 6.5 px/tick (= P.BOOST_VEL)
+const IN_BOTH = IN_LEFT | IN_RIGHT;
+
+/** Input bits for tick `tick` of a run started with `charge`, or null when the real keys apply. */
+export function startDashBits(charge: number, tick: number): number | null {
+  if (charge <= 0 || tick > 1) return null;
+  const c = Math.min(START_DASH.MAX, Math.floor(charge));
+  return IN_BOTH | ((tick === 0 ? c >> 2 : c & 3) << 2);
+}
+export function isStartDash(input: number, tick: number): boolean {
+  return tick >= 0 && tick <= 1 && (input & IN_BOTH) === IN_BOTH;
 }
 
 export interface PlayerState {
@@ -395,6 +412,15 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
     }
   }
 
+  const start = isStartDash(input, tick) && !s.finished;
+  if (start) {
+    const part = input >> 2;
+    s.vx = tick === 0 ? P.MAX_RUN + part * 4 * START_DASH.STEP : Math.min(P.BOOST_VEL, s.vx + part * START_DASH.STEP);
+    s.face = 1;
+    if (tick === 0) ev |= EV_START;
+    input = IN_RIGHT;
+  }
+
   const left = (input & IN_LEFT) !== 0, right = (input & IN_RIGHT) !== 0;
   const jump = (input & IN_JUMP) !== 0;
   const dashBtn = (input & IN_DASH) !== 0;
@@ -440,7 +466,9 @@ export function step(level: Level, s: PlayerState, input: number, tick: number, 
 
   // --- horizontal
   const over = Math.abs(s.vx) > maxRun;
-  if (s.dashT > 0) {
+  if (start) {
+    // speed set above
+  } else if (s.dashT > 0) {
     s.vx = s.dashDir * P.DASH_VEL;
   } else if (dir !== 0) {
     s.face = dir;

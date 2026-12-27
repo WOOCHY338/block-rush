@@ -1,6 +1,6 @@
 // Plays a recorded run back through the simulation: the leaderboard replay viewer and the ghost.
 import type { Level } from '../../shared/map.ts';
-import { spawnState, step, decodeInputs, EV_CHECKPOINT, EV_FINISH, EV_PORTAL, TICK_MS, type PlayerState } from '../../shared/physics.ts';
+import { spawnState, step, decodeInputs, EV_CHECKPOINT, EV_FINISH, EV_PORTAL, TICK_MS, IN_RIGHT, isStartDash, type PlayerState } from '../../shared/physics.ts';
 import type { Look } from '../../shared/cosmetics.ts';
 import type { GameView, Actor } from './view.ts';
 
@@ -33,11 +33,12 @@ export class ReplayRunner {
   }
 
   /** Keys held in the current tick. */
-  bits(): number { return this.state.finished ? 0 : this.inputs[this.tick] ?? 0; }
+  bits(): number { const b = this.raw(); return isStartDash(b, this.tick) ? IN_RIGHT : b; }
+  private raw(): number { return this.state.finished ? 0 : this.inputs[this.tick] ?? 0; }
 
   step(): number {
     this.prev = { x: this.state.x, y: this.state.y };
-    const ev = step(this.level, this.state, this.bits(), this.tick, this.airJumps, this.dashes);
+    const ev = step(this.level, this.state, this.raw(), this.tick, this.airJumps, this.dashes);
     this.tick++;
     if (ev & EV_PORTAL) this.prev = { x: this.state.x, y: this.state.y };
     return ev;

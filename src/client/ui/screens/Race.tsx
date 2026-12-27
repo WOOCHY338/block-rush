@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Btn, Icon, Avatar, fmtMs, OfficialMark } from '../common.tsx';
 import { GameHost } from '../game/GameHost.tsx';
+import { StartDash } from '../game/StartDash.tsx';
 import { useApp, go, setState, leaveRoom, selfId } from '../../state/app.ts';
 import { GameView } from '../../game/view.ts';
 import { OnlineRace, type LiveRow } from '../../game/online.ts';
@@ -8,6 +9,7 @@ import { audio } from '../../game/audio/audio.ts';
 import type { RaceResult } from '../../../shared/protocol.ts';
 import { getItem } from '../../../shared/cosmetics.ts';
 import { Level } from '../../../shared/map.ts';
+import { DRAFT } from '../../../shared/physics.ts';
 import { settings } from '../../state/settings.ts';
 
 export function ResultsTable({ result, myId }: { result: RaceResult; myId: string }) {
@@ -49,7 +51,7 @@ export function RaceScreen() {
   const draftBarRef = useRef<HTMLElement>(null);
   const draftBoxRef = useRef<HTMLDivElement>(null);
   const [draftPop, setDraftPop] = useState(0);
-  const [chase, setChase] = useState(false);
+  const [chase, setChase] = useState(0); // catch-up speed bonus in %
 
   useEffect(() => {
     if (race) audio.music(race.start.settings.bgm);
@@ -120,7 +122,7 @@ export function RaceScreen() {
             const mine = sess.finishes.find((f) => f.userId === myId);
             setMyRank(mine ? mine.rank : null);
             setStale(sess.stale());
-            const ch = sess.draftHud().catchup > 0;
+            const ch = Math.round(sess.draftHud().catchup * DRAFT.CATCHUP_SPEED * 100);
             if (ch !== chase) setChase(ch);
           }
         }}
@@ -163,9 +165,10 @@ export function RaceScreen() {
             </div>
           </div>
         )}
-        {chase && !myRank && !finished && <div className="hud-chase" title="선두와 멀리 떨어져 있으면 최고 속도가 조금 오르고 차지 대시 게이지가 빨리 차요.">추격 중 ▶</div>}
-        {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
-        {count === 0 && !remain && live.length > 0 && (sessRef.current?.elapsedMs() ?? 9999) < 900 && <div className="countdown"><div className="n go">GO!</div></div>}
+        {chase > 0 && !myRank && !finished && <div className="hud-chase" title="1등과 멀어질수록 더 빨라지고 차지 대시 게이지도 빨리 차요.">추격 부스트 +{chase}%</div>}
+        {count > 0 && count <= 3 && !sessRef.current?.charge && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
+        <StartDash get={() => ({ charge: sessRef.current?.charge ?? null, left: sessRef.current?.countdownMs() ?? 0 })} />
+        {count === 0 && !remain && live.length > 0 && !sessRef.current?.charge?.charge && (sessRef.current?.elapsedMs() ?? 9999) < 900 && <div className="countdown"><div className="n go">GO!</div></div>}
         {myRank && !finished && (
           <div className="banner px" key={myRank}>
             <div className="big">{myRank === 1 ? '1등!' : humanRank(myRank)}</div>

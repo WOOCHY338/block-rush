@@ -139,7 +139,7 @@ export function TutorialScreen() {
               <div className="banner" style={{ position: 'static', transform: 'none', padding: 0 }}><div className="big">준비 완료!</div></div>
               <div className="col small" style={{ gap: 4 }}>
                 <span>· 1등이 들어오면 <span className="gold">10초 뒤</span>에 경기가 끝나요.</span>
-                <span>· 뒤처져도 괜찮아요. 멀리 떨어지면 조금 더 빨라져요.</span>
+                <span>· 뒤처져도 괜찮아요. 1등과 멀어질수록 점점 더 빨라져요.</span>
                 <span>· 러시 대시는 쓸 수 있는 맵이 따로 있어요. (러시 입문 등)</span>
               </div>
               {net.available() && <Btn variant="primary" size="lg" block icon="users" onClick={() => go({ name: 'lobby' })}>친구들과 달리기</Btn>}

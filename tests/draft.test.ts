@@ -130,21 +130,27 @@ test('solo: no draft context means the classic simulation, bit for bit', () => {
   assert.ok(ticks > 0);
 });
 
-test('catch-up only for the back half of the field, scaling with distance, capped', () => {
+test('catch-up for everyone behind the leader, growing with the distance, capped', () => {
   const L = flat(400);
   const lead = body(4000), second = body(200), third = body(150), last = body(100);
   const ctx = (me: DraftBody, others: DraftBody[]) => draftContext(L, me, others);
   assert.equal(ctx(lead, [second, third, last]).catchup, 0, 'the leader gets nothing');
-  assert.equal(ctx(second, [lead, third, last]).catchup, 0, 'front half gets nothing even when far behind');
+  assert.equal(ctx(second, [lead, third, last]).catchup, 1, 'second place far behind gets it too');
   const c3 = ctx(third, [lead, second, last]).catchup, c4 = ctx(last, [lead, second, third]).catchup;
-  assert.ok(c3 > 0 && c4 > 0, 'back half far behind gets catch-up');
+  assert.ok(c3 > 0 && c4 > 0, 'far behind gets catch-up');
   assert.ok(c4 >= c3 && c4 <= 1, 'scales with distance, capped at 1');
   // close behind: nothing
-  assert.equal(ctx(body(100), [body(100 + 20 * TILE)]).catchup, 0, '20 tiles behind is not "far"');
+  assert.equal(ctx(body(100), [body(100 + 8 * TILE)]).catchup, 0, '8 tiles behind is a close race');
+  let prev = 0;
+  for (let d = 12; d <= 60; d += 4) {
+    const c = ctx(body(100), [body(100 + d * TILE)]).catchup;
+    assert.ok(c > prev, `${d} tiles behind is faster than ${d - 4}`);
+    prev = c;
+  }
   const mid = ctx(body(100), [body(100 + 40 * TILE)]).catchup;
   assert.ok(mid > 0 && mid < 1, `40 tiles behind: partial (${mid})`);
   assert.equal(ctx(body(100), [body(100 + 200 * TILE)]).catchup, 1, 'capped');
-  // the speed bonus is small (+7 % at most)
+  // the speed bonus is capped
   const s = spawnState(L);
   for (let t = 0; t < 120; t++) step(L, s, IN_RIGHT, t, 0, 0, { near: false, catchup: 1 });
   assert.ok(s.vx > P.MAX_RUN && s.vx <= P.MAX_RUN * (1 + DRAFT.CATCHUP_SPEED) + 1e-9, `catch-up top speed ${s.vx.toFixed(3)}`);
@@ -154,6 +160,16 @@ test('catch-up only for the back half of the field, scaling with distance, cappe
   step(L, f0, IN_RIGHT, 0, 0, 0, { near: true, catchup: 0 });
   step(L, f1, IN_RIGHT, 0, 0, 0, { near: true, catchup: 1 });
   assert.ok(f1.draftG > f0.draftG);
+});
+
+test('catch-up closes a big gap but does not hand over the win', () => {
+  const L = flat(400);
+  const a = spawnState(L), b = spawnState(L);
+  a.x += 60 * TILE;
+  sim(L, [a, b], 60 * 15, () => IN_RIGHT);
+  const gap = (a.x - b.x) / TILE;
+  assert.ok(gap < 35, `60 tiles behind became ${gap.toFixed(1)}`);
+  assert.ok(gap > 0, 'still behind after running equally well');
 });
 
 /** Drive a host Race with a fake clock; b starts `lag` ticks late. */

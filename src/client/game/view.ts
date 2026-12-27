@@ -4,7 +4,7 @@ import { TILE, T, IS_DECO, IS_ANIM, type ThemeId } from '../../shared/tiles.ts';
 import { Level, moverPos } from '../../shared/map.ts';
 import {
   P as PHYS, EV_JUMP, EV_AIRJUMP, EV_LAND, EV_PAD, EV_DIE, EV_RESPAWN, EV_CHECKPOINT, EV_FINISH,
-  EV_DASH, EV_BREAK, EV_ORB, EV_SWITCH, EV_PORTAL, EV_BOOST, EV_CRUMBLE, EV_DRAFT, DRAFT,
+  EV_DASH, EV_BREAK, EV_ORB, EV_SWITCH, EV_PORTAL, EV_BOOST, EV_CRUMBLE, EV_DRAFT, EV_START, DRAFT,
   beatPhase, beatLeft, isGone, crumbleAt, type PlayerState,
 } from '../../shared/physics.ts';
 import { colorOf, type Look } from '../../shared/cosmetics.ts';
@@ -263,7 +263,7 @@ export class GameView {
       a.sx = 0.6; a.sy = 1.4;
       if (near && !this.muted) audio.play('portal', { vol: loud, pan });
     }
-    if (ev & EV_BOOST) {
+    if (ev & (EV_BOOST | EV_START)) {
       a.sx = 1.4; a.sy = 0.75;
       this.burst(fx, fy, 8, '#ffd65c', { spread: 1.8, up: 0.8, life: 18, kind: 2, side: true });
       if (a.self) this.shake(1.4, 0.1);

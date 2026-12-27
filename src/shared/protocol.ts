@@ -98,6 +98,8 @@ export interface RaceStartPayload {
   settings: MapSettings;
   data: MapData;
   startAt: number; // server epoch ms of tick 0
+  /** The host's version understands the start dash. */
+  startDash?: boolean;
   serverNow: number;
   players: { id: string; nickname: string; look: Look }[];
   /** draft (차지 대시) + catch-up active (multiplayer races; absent = off) */

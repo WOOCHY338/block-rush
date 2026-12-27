@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Btn, Icon, fmtMs } from '../common.tsx';
 import { GameHost, touchShown } from '../game/GameHost.tsx';
+import { StartDash } from '../game/StartDash.tsx';
 import { KeyViewer } from '../game/KeyViewer.tsx';
 import { settings } from '../../state/settings.ts';
 import { defaultLook } from '../../../shared/cosmetics.ts';
@@ -25,7 +26,6 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
   const [result, setResult] = useState<{ ms: number; stats: RunStats; server: RunResult | null; pending: boolean } | null>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
   const deathRef = useRef<HTMLSpanElement>(null);
-  const [count, setCount] = useState(0);
 
   useEffect(() => {
     if (!backend) return;
@@ -71,6 +71,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
     const r = runRef.current;
     if (!r) return;
     if (result) note(ghostId ? 'ghost' : 'solo', map?.id ?? id); // another run after a finish; mid-run restarts don't count
+    (document.activeElement as HTMLElement | null)?.blur?.(); // or Enter / Space would press this button again
     r.reset();
     r.paused = false;
     setPaused(false);
@@ -110,8 +111,6 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
           if (!r) return;
           if (timeRef.current) timeRef.current.textContent = fmtMs(r.elapsedMs());
           if (deathRef.current) deathRef.current.textContent = String(r.stats.deaths);
-          const c = r.countdownLeft > 0 ? Math.ceil(r.countdownLeft / 800) : 0;
-          if (c !== count) setCount(c);
         }}
       />
       <div className="hud">
@@ -142,7 +141,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
           <Btn size="sm" icon="refresh" onClick={restart}>다시 (R)</Btn>
           <Btn size="sm" icon="close" onClick={() => back()}>나가기</Btn>
         </div>
-        {count > 0 && <div className="countdown"><div className="n" key={count}>{count}</div></div>}
+        <StartDash get={() => ({ charge: runRef.current?.start ?? null, left: runRef.current?.countdownLeft ?? 0 })} />
         <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Shift</span>러시 대시 <span className="kbd">Esc</span>일시정지</div>
         {settings.get().keys && !touchShown() && (
           <div className="keyviews">

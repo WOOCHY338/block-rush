@@ -2,7 +2,7 @@
 // smoothed snapshot playback for remote players (netsmooth.ts). The server decides finishes, ranks and the end.
 import { Level } from '../../shared/map.ts';
 import {
-  spawnState, step, cloneState, normalizeState, draftContext, TICK_MS, EV_CHECKPOINT, EV_FINISH, EV_DRAFT, EV_PORTAL, EV_RESPAWN, DRAFT, P as PHYS,
+  spawnState, step, cloneState, normalizeState, draftContext, TICK_MS, EV_CHECKPOINT, EV_FINISH, EV_DRAFT, EV_PORTAL, EV_RESPAWN, DRAFT, P as PHYS, startDashBits,
   type PlayerState, type DraftCtx, type DraftBody,
 } from '../../shared/physics.ts';
 import type { RaceStartPayload, Snapshot, FinishEvent, ResumePayload, InputCmd } from '../../shared/protocol.ts';
@@ -10,6 +10,7 @@ import { GameView, type Actor } from './view.ts';
 import { Input } from './input.ts';
 import { audio } from './audio/audio.ts';
 import { net } from '../net/socket.ts';
+import { StartCharge, listenStartDash, playTap } from './startdash.ts';
 import { RaceClock, RemoteTrack, errorDecay, MAX_SMOOTH_ERR } from './netsmooth.ts';
 
 /** Latest inputs repeated on the unreliable channel, so one lost packet does not hold up the rest. */
@@ -71,6 +72,8 @@ export class OnlineRace {
   private lastSnapAt = 0;
   /** draft (차지 대시) + catch-up race (decided by the host) */
   readonly draft: boolean;
+  /** Start dash charge (null: spectating, rejoined, or the host's version has no start dash). */
+  readonly charge: StartCharge | null = null;
   private lastCatchup = 0;
   private draftFiredAt = -1e9;
 
@@ -106,6 +109,15 @@ export class OnlineRace {
     }
     this.prevX = this.me.x; this.prevY = this.me.y;
     if (!this.spectator) this.input.attach();
+    if (!this.spectator && !resume && start.startDash === true) {
+      const charge = this.charge = new StartCharge();
+      this.offs.push(listenStartDash(() => {
+        const left = this.countdownMs();
+        if (left <= 0) return false;
+        playTap(charge.press(left));
+        return true;
+      }));
+    }
     this.offs.push(net.on<Snapshot | { seq: number; s: PlayerState } | null>('race:snap', (snap, ack) => this.onSnap(snap as Snapshot, ack as { seq: number; s: PlayerState } | null)));
     this.offs.push(net.on<FinishEvent>('race:finish', (f) => this.onFinish(f)));
   }
@@ -197,6 +209,7 @@ export class OnlineRace {
     if (st < 0) {
       const n = Math.ceil(-st / 60);
       if (n !== this.lastBeep && n >= 1 && n <= 3) { audio.play('count'); this.lastBeep = n; }
+      this.charge?.sound(-st * TICK_MS);
       this.view.tick = 0;
       this.renderRemotes(st);
       return;
@@ -209,11 +222,12 @@ export class OnlineRace {
 
     const target = Math.floor(st);
     if (!this.spectator) {
-      if (target - this.localTick > 30) this.localTick = target; // tab was asleep: jump ahead
+      // tab was asleep: jump ahead (but not past the start dash)
+      if (target - this.localTick > 30 && (this.localTick > 1 || !this.charge?.charge)) this.localTick = target;
       let n = 0;
       const others = this.draft ? this.remoteBodies(st) : null;
       while (this.localTick <= target && n < MAX_CATCHUP) {
-        const bits = this.me.finished ? 0 : this.input.bits();
+        const bits = this.me.finished ? 0 : startDashBits(this.charge?.charge ?? 0, this.localTick) ?? this.input.bits();
         const seq = ++this.seq;
         const wasFin = this.me.finished;
         // predicted draft context from the latest snapshot; the host's own decision wins on reconcile
@@ -337,6 +351,9 @@ export class OnlineRace {
     if (this.endTick !== null) t = Math.min(t, this.endTick);
     return Math.max(0, t * TICK_MS);
   }
+
+  /** ms until the start (negative once running). */
+  countdownMs(): number { return -this.serverTickF() * TICK_MS; }
 
   countdown(): number {
     const st = this.serverTickF();

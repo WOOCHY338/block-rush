@@ -1,7 +1,7 @@
 // Authoritative race simulation run by the room host (ported from the old Node server).
 import { Level, type MapData, type MapSettings } from '../map.ts';
 import {
-  spawnState, step, packFlags, draftContext, TICK_MS, INPUT_MASK, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT,
+  spawnState, step, packFlags, draftContext, TICK_MS, INPUT_MASK, IN_LEFT, IN_RIGHT, EV_FINISH, EV_JUMP, EV_AIRJUMP, EV_PAD, EV_CHECKPOINT,
   type PlayerState, type DraftCtx, type DraftBody,
 } from '../physics.ts';
 import type { Look } from '../cosmetics.ts';
@@ -140,7 +140,7 @@ export class Race {
   startPayload(): RaceStartPayload {
     return {
       raceId: this.id, mapId: this.mapId, mapName: this.mapName, settings: this.settings, data: this.data,
-      startAt: this.startAt, serverNow: this.now(), draft: this.draft,
+      startAt: this.startAt, serverNow: this.now(), draft: this.draft, startDash: true,
       players: this.order.map((p) => ({ id: p.id, nickname: p.nickname, look: p.look })),
     };
   }
@@ -169,11 +169,17 @@ export class Race {
     const dashes = this.settings.dashes ?? 0;
     for (const p of this.order) {
       while (p.queue.length) {
-        const [seq, tick, bits] = p.queue[0];
+        const [seq, tick, rawBits] = p.queue[0];
+        let bits = rawBits;
         if (tick > serverTick + 2) break; // from the future: wait for real time to catch up
         if (p.steps >= serverTick + 6) break; // speed-hack guard: never more steps than elapsed time
         p.queue.shift();
-        const eff = Math.max(p.lastTick, Math.min(serverTick + 2, Math.max(tick, serverTick - 90)));
+        let eff = Math.max(p.lastTick, Math.min(serverTick + 2, Math.max(tick, serverTick - 90)));
+        if ((bits & (IN_LEFT | IN_RIGHT)) === (IN_LEFT | IN_RIGHT)) {
+          // start dash marker: only as a racer's very first two inputs, however late they arrive
+          if (tick === p.steps && p.steps < 2) eff = tick;
+          else bits = IN_RIGHT;
+        }
         p.lastTick = eff;
         p.lastSeq = seq;
         p.steps++;
