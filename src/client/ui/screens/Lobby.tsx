@@ -263,7 +263,6 @@ export function Lobby() {
               );
             })}
           </div>
-          <div className="small dim">방은 최대 8명 · 방장 컴퓨터가 게임을 진행해요(P2P) · 1등이 들어오면 10초 뒤 경기 종료</div>
         </div>
       </div>
       {creating && <CreateRoomModal onClose={() => setCreating(false)} />}
