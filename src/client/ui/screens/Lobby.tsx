@@ -212,7 +212,7 @@ export function Lobby() {
               <div className="row" style={{ gap: 8 }}><Icon name="lock" tint="#ffd65c" /><b>공방을 사용할 수 없어요</b></div>
               <div className="small muted">
                 공방은 방장 컴퓨터에 P2P로 연결하는데, 방 목록과 연결 중계에 Supabase가 필요해요.
-                지금은 Supabase가 설정되어 있지 않아서 공방이 꺼져 있어요. 설정 화면에서 Supabase 프로젝트를 연결하면 바로 쓸 수 있어요.
+                지금은 Supabase가 설정되어 있지 않아서 공방이 꺼져 있어요.
               </div>
               <div className="small dim">혼자 달리기, 맵 제작, 꾸미기는 그대로 즐길 수 있어요. (개발용: 주소 끝에 ?p2p=local 을 붙이면 같은 브라우저의 탭끼리 테스트할 수 있어요.)</div>
               <div className="row"><Btn size="sm" icon="settings" onClick={() => go({ name: 'settings' })}>설정으로</Btn></div>

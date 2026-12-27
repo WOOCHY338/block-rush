@@ -3,8 +3,6 @@ import { TopBar, Btn, Check, Icon } from '../common.tsx';
 import { useApp, toast, errText, setMe, getState } from '../../state/app.ts';
 import { settings } from '../../state/settings.ts';
 import { audio } from '../../game/audio/audio.ts';
-import { supabaseOverride, supabaseBuildConfig, supabaseConfig, setSupabaseOverride, testSupabase } from '../../net/supabase.ts';
-import { boot } from '../../boot.ts';
 import { NICK_MAX } from '../../../shared/profile.ts';
 
 function Slider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
@@ -21,35 +19,9 @@ export function SettingsScreen() {
   const me = useApp((st) => st.me);
   const backend = useApp((st) => st.backend);
   const [vol, setVol] = useState(audio.getVolumes());
-  const [sbUrl, setSbUrl] = useState(() => supabaseConfig()?.url ?? '');
-  const [sbKey, setSbKey] = useState(() => supabaseOverride()?.anonKey ?? '');
   const [nick, setNick] = useState(me?.profile.nickname ?? '');
-  const [testing, setTesting] = useState(false);
-  const build = supabaseBuildConfig();
-  const custom = supabaseOverride();
-  const active = supabaseConfig();
 
   const setV = (p: Partial<typeof vol>) => { audio.setVolumes(p); setVol(audio.getVolumes()); };
-  const cfgInput = () => ({ url: sbUrl, anonKey: sbKey || (build && sbUrl.trim().replace(/\/+$/, '') === build.url ? build.anonKey : '') });
-  const testServer = async () => {
-    setTesting(true);
-    const r = await testSupabase(cfgInput());
-    setTesting(false);
-    toast(r.ok ? '연결 성공! BLOCK RUSH 스키마가 설치되어 있어요.' : r.error ?? '연결하지 못했어요.', r.ok ? 'good' : 'bad');
-    return r.ok;
-  };
-  const applyServer = async () => {
-    if (!(await testServer())) return;
-    setSupabaseOverride(cfgInput());
-    void boot();
-  };
-  const resetServer = () => {
-    setSupabaseOverride(null);
-    setSbUrl(build?.url ?? '');
-    setSbKey('');
-    toast(build ? '기본 서버 설정으로 되돌렸어요.' : '서버 설정을 지웠어요. 오프라인 모드로 실행돼요.', 'good');
-    void boot();
-  };
 
   return (
     <div className="screen">
@@ -91,25 +63,6 @@ export function SettingsScreen() {
               <Check on={s.fps} onChange={(v) => settings.set({ fps: v })}>FPS 표시</Check>
               <div className="row"><span className="label" style={{ width: 90 }}>시야</span><div className="seg"><Btn size="sm" on={s.zoom === 'near'} onClick={() => settings.set({ zoom: 'near' })}>기본</Btn><Btn size="sm" on={s.zoom === 'far'} onClick={() => settings.set({ zoom: 'far' })}>넓게</Btn></div></div>
               <div className="row"><span className="label" style={{ width: 90 }}>터치 버튼</span><div className="seg">{(['auto', 'on', 'off'] as const).map((m) => <Btn key={m} size="sm" on={s.touch === m} onClick={() => settings.set({ touch: m })}>{m === 'auto' ? '자동' : m === 'on' ? '항상' : '끄기'}</Btn>)}</div></div>
-            </div>
-          </div>
-          <div className="px" style={{ padding: 14 }}>
-            <div className="sec-title"><Icon name="globe" />온라인 서버 (Supabase)</div>
-            <div className="small muted" style={{ marginBottom: 8 }}>
-              계정, 유저맵, 랭킹은 Supabase에 저장되고, 공방 레이스는 방장의 컴퓨터에 직접(P2P) 연결해서 진행돼요.
-              {build ? ' 기본 서버가 설정된 빌드예요. 다른 프로젝트를 쓰려면 주소와 anon 키를 입력하세요.' : ' Supabase 프로젝트 주소와 anon(public) 키를 입력하세요.'}
-            </div>
-            <div className="col" style={{ gap: 8 }}>
-              <input className="input" value={sbUrl} onChange={(e) => setSbUrl(e.target.value)} placeholder="https://xxxx.supabase.co" autoComplete="off" spellCheck={false} />
-              <input className="input" value={sbKey} onChange={(e) => setSbKey(e.target.value)} placeholder={build && !custom ? 'anon 키 (비워 두면 기본 키 사용)' : 'publishable 키 (sb_publishable_...) 또는 anon 키'} autoComplete="off" spellCheck={false} />
-              <div className="row" style={{ flexWrap: 'wrap' }}>
-                <Btn disabled={testing} onClick={() => void testServer()}>{testing ? '확인 중...' : '연결 테스트'}</Btn>
-                <Btn variant="primary" disabled={testing} onClick={() => void applyServer()}>저장하고 연결</Btn>
-                {custom && <Btn variant="ghost" onClick={resetServer}>{build ? '기본값으로' : '설정 지우기'}</Btn>}
-              </div>
-            </div>
-            <div className="small dim" style={{ marginTop: 6 }}>
-              현재: {backend?.mode === 'online' && active ? `온라인 (${active.url.replace(/^https?:\/\//, '')}${custom ? ', 사용자 설정' : ''})` : '오프라인 모드'}
             </div>
           </div>
           <div className="px flat p2 small muted" style={{ padding: 12 }}>

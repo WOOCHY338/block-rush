@@ -90,7 +90,6 @@ export function Welcome() {
           )}
         </div>
         {note && <div className="px flat p2 small muted" style={{ padding: '8px 12px', width: '100%' }}>{note}</div>}
-        <Btn variant="ghost" size="sm" icon="globe" onClick={() => go({ name: 'settings' })}>온라인 서버 설정</Btn>
       </div>
     </div>
   );

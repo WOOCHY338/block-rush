@@ -1,5 +1,5 @@
 // Supabase connection config + the shared client (data backend and P2P signalling use the same one).
-// Config sources, in order: localStorage override (Settings screen / ?sb= link), then build-time
+// Config sources, in order: localStorage override (?sb= link), then build-time
 // VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
@@ -38,23 +38,10 @@ export function supabaseOverride(): SupabaseConfig | null {
   try { return clean(JSON.parse(localStorage.getItem(SUPABASE_KEY) ?? 'null')); } catch { return null; }
 }
 
-/** Build-time config (null when the build was made without Supabase variables). */
-export function supabaseBuildConfig(): SupabaseConfig | null {
-  return envConfig();
-}
-
 let linkRead = false;
 export function supabaseConfig(): SupabaseConfig | null {
   if (!linkRead) { linkRead = true; readLinkOverride(); }
   return supabaseOverride() ?? envConfig();
-}
-
-/** Save (or clear with null) the override. The next getSupabase() call builds a new client. */
-export function setSupabaseOverride(c: SupabaseConfig | null) {
-  if (c) localStorage.setItem(SUPABASE_KEY, JSON.stringify(clean(c) ?? c));
-  else localStorage.removeItem(SUPABASE_KEY);
-  client = null;
-  clientKey = '';
 }
 
 let client: SupabaseClient | null = null;
@@ -102,27 +89,4 @@ export function getSupabase(): SupabaseClient | null {
   });
   clientKey = key;
   return client;
-}
-
-/** Probe a project: is it reachable and is the BLOCK RUSH schema installed? */
-export async function testSupabase(c: SupabaseConfig, timeoutMs = 5000): Promise<{ ok: boolean; error?: string }> {
-  const cc = clean(c);
-  if (!cc) return { ok: false, error: '주소(https://xxxx.supabase.co)와 anon 키를 정확히 입력해 주세요.' };
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(cc.url + '/rest/v1/maps?select=id&limit=1', {
-      headers: { apikey: cc.anonKey, Authorization: 'Bearer ' + cc.anonKey },
-      signal: ctl.signal,
-    });
-    if (r.ok) return { ok: true };
-    if (r.status === 401 || r.status === 403) return { ok: false, error: 'anon 키가 올바르지 않아요.' };
-    if (r.status === 404) return { ok: false, error: '프로젝트에 BLOCK RUSH 스키마가 없어요. supabase/schema.sql을 SQL 편집기에서 실행해 주세요.' };
-    if (r.status === 540 || r.status === 503) return { ok: false, error: '프로젝트가 일시 중지되어 있어요. Supabase 대시보드에서 다시 시작해 주세요.' };
-    return { ok: false, error: `연결 실패 (${r.status})` };
-  } catch {
-    return { ok: false, error: '그 주소에 연결할 수 없어요.' };
-  } finally {
-    clearTimeout(t);
-  }
 }

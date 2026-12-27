@@ -134,7 +134,7 @@ export function Menu() {
           <MenuButton icon="profile" title="프로필" desc="꾸미기 · 기록 · 내가 만든 맵" onClick={() => go({ name: 'profile' })} />
           {note && (
             <div className="px flat p2 small muted" style={{ padding: '8px 10px' }}>
-              {note} <a href="#" className="cyan" onClick={(e) => { e.preventDefault(); go({ name: 'settings' }); }}>서버 설정</a>
+              {note}
             </div>
           )}
           {online && conn !== 'online' && <div className="small gold">Supabase와 다시 연결하는 중...</div>}
