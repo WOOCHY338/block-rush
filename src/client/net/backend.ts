@@ -55,6 +55,21 @@ export interface AuthInfo {
   suggestedNickname?: string;
 }
 
+/** Result of the `dashboard` RPC in supabase/schema.sql. */
+export interface Dashboard {
+  now: string;
+  /** First day visits were recorded, null before the first one. */
+  since: string | null;
+  total: number;
+  online: number;
+  avg_secs: number;
+  days: { day: string; visitors: number; fresh: number }[];
+  kinds: Record<string, number>;
+  users: { id: string; nickname: string; level: number; look: Look; fresh: boolean; first_at: string; last_at: string; secs: number; screen: string; ref: string | null; online: boolean; map_name: string | null; solo: number; race: number; clears: number; played: { ref: string; n: number; map_name: string | null }[] }[];
+  feed: { id: number; at: string; kind: string; ref: string | null; nickname: string; map_name: string | null }[];
+  maps: { ref: string; n: number; map_name: string | null }[];
+}
+
 export interface Backend {
   readonly mode: 'online' | 'offline';
   hasAccount(): boolean;
@@ -91,6 +106,10 @@ export interface Backend {
   submitRun(id: string, inputs: string, counters: Counters): Promise<RunResult>;
   /** Write pending changes now (profile save, batched plays). */
   flush(): Promise<void>;
+  /** Tell the owner's dashboard which screen is open and what was started since the last call ('away' = page hidden or closing). */
+  track(screen: string, ref: string | null, events: [string, string | null][]): Promise<void>;
+  /** Visitors and activity (the server allows only admins and the official account). */
+  dashboard(): Promise<Dashboard>;
   /** The game owner's account (server-verified): every item unlocked. */
   isAdmin(): boolean;
   authInfo(): AuthInfo;
@@ -372,6 +391,8 @@ export class LocalBackend implements Backend {
     this.save();
     return { liked: !had, likes: had ? 0 : 1, me: this.meNow() };
   }
+  async track() { /* offline play is not recorded */ }
+  async dashboard(): Promise<Dashboard> { throw new ApiError('온라인에서만 볼 수 있어요.'); }
   async play(id: string) { await this.bumpPlays(id, 1); }
   async bumpPlays(id: string, n: number) {
     const k = Math.max(1, Math.min(8, Math.floor(n) || 1));
@@ -666,19 +687,21 @@ export class SupabaseBackend implements Backend {
     this.saving = run;
     try { await run; } finally { if (this.saving === run) this.saving = null; }
   }
-  /** Page is going away: send pending writes with keepalive fetches (supabase-js can't). */
-  private beaconFlush() {
+  /** RPC that survives the page closing (supabase-js can't do keepalive). */
+  private beacon(fn: string, body: unknown) {
     if (!this.accessToken) return;
     const headers = { apikey: this.cfg.anonKey, Authorization: 'Bearer ' + this.accessToken, 'Content-Type': 'application/json' };
-    const post = (fn: string, body: unknown) => {
-      try { void fetch(`${this.cfg.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(body), keepalive: true }).catch(() => undefined); } catch { /* ignore */ }
-    };
+    try { void fetch(`${this.cfg.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(body), keepalive: true }).catch(() => undefined); } catch { /* ignore */ }
+  }
+  /** Page is going away: send pending writes. */
+  private beaconFlush() {
+    if (!this.accessToken) return;
     if (this.dirty && this.profile) {
       this.dirty = false;
       if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
-      post('save_profile', this.body(this.profile));
+      this.beacon('save_profile', this.body(this.profile));
     }
-    for (const [id, n] of this.pendingPlays) post('bump_plays', { p_map: id, p_n: n });
+    for (const [id, n] of this.pendingPlays) this.beacon('bump_plays', { p_map: id, p_n: n });
     this.pendingPlays.clear();
   }
   async flush() {
@@ -1189,6 +1212,19 @@ export class SupabaseBackend implements Backend {
     if (officialIndex(mapId) >= 0) { this.local.offPlays[mapId] = (this.local.offPlays[mapId] ?? 0) + Math.max(1, Math.min(8, n)); try { this.saveLocal(); } catch { /* */ } return; }
     if (this.local.maps.some((m) => m.id === mapId && m.status === 'draft')) return;
     await this.sb.rpc('bump_plays', { p_map: mapId, p_n: Math.max(1, Math.min(8, Math.floor(n) || 1)) }).then(() => undefined, () => undefined);
+  }
+
+  async track(screen: string, ref: string | null, events: [string, string | null][]) {
+    if (!this.profile) return;
+    const body = { p_screen: screen, p_ref: ref, p_events: events };
+    if (screen === 'away') { this.beacon('track', body); return; }
+    const r = await this.sb.rpc('track', body);
+    if (r.error) throw new ApiError(r.error.message);
+  }
+  async dashboard() {
+    const r = await this.sb.rpc('dashboard');
+    if (/not_allowed/.test(r.error?.message ?? '')) throw new ApiError('공식 계정과 관리자만 볼 수 있어요.');
+    return ok(r, '대시보드를 불러오지 못했어요.') as Dashboard;
   }
 
   async submitRun(id: string, inputs: string, counters: Counters): Promise<RunResult> {

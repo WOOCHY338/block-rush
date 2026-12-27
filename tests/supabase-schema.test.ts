@@ -359,3 +359,52 @@ test('anti-cheat: a ban removes records and blocks every write; players cannot c
   await q('select br_unban($1)', [X]);
   await save(X, s);
 });
+
+test('track + dashboard: counts visits and activity, readable only by the owner', async () => {
+  const OFFICIAL = '12ea0bf2-dd29-4860-bd20-2dac33067ac7';
+  await q(`insert into auth.users (id) values ($1)`, [OFFICIAL]);
+  await as(OFFICIAL, () => q(`select save_profile($1::jsonb, 1)`, [profile('owner')]));
+  const track = (uid: string | null, screen: string, ref: string | null, ev: unknown) => as(uid, () => q(`select track($1, $2, $3::jsonb)`, [screen, ref, JSON.stringify(ev)]));
+  await track(A, 'menu', null, []);
+  await q(`update visits set last_at = now() - interval '60 seconds', first_at = now() - interval '60 seconds' where user_id = $1`, [A]);
+  await track(A, 'solo', 'off-first-dash', [['solo', 'off-first-dash'], ['clear', 'off-first-dash'], ['hack', 'x'], 'junk', 5]);
+  await track(B, 'race', M1, [['race', M1]]);
+  await track(B, 'menu', null, { not: 'an array' });
+  await q(`update visits set last_at = now() - interval '20 minutes' where user_id = $1`, [B]);
+  await fails(track(null, 'menu', null, []), /permission denied/);
+  await fails(as(A, () => q(`select dashboard()`)), /not_allowed/);
+  await fails(as(null, () => q(`select dashboard()`)), /permission denied/);
+  await fails(as(A, () => q(`select * from visits`)), /permission denied/);
+  await fails(as(A, () => q(`select * from activity`)), /permission denied/);
+  await fails(as(A, () => q(`select br_can_watch($1)`, [A])), /permission denied/);
+  type D = { online: number; avg_secs: number; total: number; since: string; days: { visitors: number; fresh: number }[]; kinds: Record<string, number>; users: { id: string; nickname: string; secs: number; online: boolean; screen: string; solo: number; clears: number; fresh: boolean; played: { ref: string; n: number }[] }[]; feed: { kind: string; nickname: string }[]; maps: { ref: string; n: number }[] };
+  const d = (await as(OFFICIAL, () => q<{ dashboard: D }>(`select dashboard()`)))[0].dashboard;
+  assert.equal(d.days.length, 14);
+  assert.equal(d.days[13].visitors, 2);
+  assert.equal(d.days[13].fresh, d.total);
+  assert.equal(d.online, 1);
+  assert.deepEqual(d.kinds, { solo: 1, clear: 1, race: 1 });
+  const a = d.users.find((u) => u.id === A)!;
+  assert.ok(a.secs >= 59 && a.secs <= 62, `one minute of play, got ${a.secs}`);
+  assert.deepEqual([a.online, a.screen, a.solo, a.clears, a.fresh], [true, 'solo', 1, 1, true]);
+  assert.equal(d.users.find((u) => u.id === B)!.online, false);
+  assert.deepEqual(a.played.map((m) => [m.ref, m.n]), [['off-first-dash', 1]]);
+  assert.equal(d.feed[0].kind, 'race');
+  assert.equal(d.maps.length, 2);
+  assert.ok(d.avg_secs >= 29 && d.avg_secs <= 32);
+  await fails(as(A, () => q(`select br_map_name($1)`, [M1])), /permission denied/);
+  // a visit after a long break adds no play time, and one call stores at most 20 events
+  await track(B, 'menu', null, Array.from({ length: 50 }, () => ['solo', null]));
+  const b = (await q<{ secs: number; events: number }>(`select secs, events from visits where user_id = $1`, [B]))[0];
+  assert.equal(b.events, 21);
+  assert.ok(b.secs < 60);
+  // hidden tab: offline at once, and the hidden time is not play time; a row left from yesterday is not a second player
+  await track(B, 'away', null, []);
+  await q(`update visits set last_at = now() - interval '100 seconds' where user_id = $1`, [B]);
+  const dash = async () => (await as(OFFICIAL, () => q<{ dashboard: D }>(`select dashboard()`)))[0].dashboard;
+  assert.equal((await dash()).online, 1);
+  await track(B, 'menu', null, []);
+  assert.equal((await q<{ secs: number }>(`select secs from visits where user_id = $1`, [B]))[0].secs, b.secs);
+  await q(`insert into visits (day, user_id) values (br_today() - 1, $1)`, [B]);
+  assert.equal((await dash()).online, 2);
+});

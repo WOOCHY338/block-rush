@@ -75,6 +75,8 @@ Flows in the game:
 | `bump_plays(map, n)` | plays +1..8 (the room host reports one race at a time). |
 | `records` + `submit_record(map, ms, inputs)` | best time per (map, user) with its input replay; returns `personal_best`, `first_today`. Official maps (`off-…`) get leaderboards too. |
 | `top_creators(n)` | creator ranking. |
+| `visits`, `activity` + `track(screen, ref, events)` | one row per player and day (time open, current screen) and what they started (rows kept 60 days, activity 14). The client reports about once a minute. Not readable through the API. |
+| `dashboard()` | the owner's dashboard; only for `br_admins` and the official account. |
 
 **The economy is client-authoritative**: the browser runs the shared rules in `src/shared/profile.ts`
 (check-in, missions, shop, look, room, race/solo rewards) and saves the result. The DB only checks

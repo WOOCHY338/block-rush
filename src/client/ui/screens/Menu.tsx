@@ -4,6 +4,7 @@ import { useApp, go, setState } from '../../state/app.ts';
 import { levelFromXp, type Look } from '../../../shared/cosmetics.ts';
 import { getTileSprite } from '../../game/art/world.ts';
 import { getCharFrame, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from '../../game/art/character.ts';
+import { isOfficialAccount } from '../../../shared/official.ts';
 import { T } from '../../../shared/tiles.ts';
 import { audio } from '../../game/audio/audio.ts';
 import { tutorialDone } from './Tutorial.tsx';
@@ -98,6 +99,7 @@ export function Menu() {
           <span className={'dot ' + (!online ? 'off' : conn === 'online' ? '' : 'wait')} />
           <span className="hide-sm">{!online ? '오프라인' : conn === 'online' ? '온라인' : '연결 중'}</span>
         </span>
+        {online && (backend.isAdmin() || isOfficialAccount(me.profile.id)) && <Btn variant="ghost" icon="eye" onClick={() => go({ name: 'dashboard' })}>대시보드</Btn>}
         <Btn variant="ghost" icon="settings" onClick={() => go({ name: 'settings' })} aria-label="설정" />
       </div>
       <div className="menu">

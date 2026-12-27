@@ -741,6 +741,121 @@ language sql stable set search_path = public as $$
 $$;
 
 -- =====================================================================================
+-- visits + activity: what the owner's dashboard shows (nobody else can read either table)
+-- =====================================================================================
+create table if not exists public.visits (
+  day      date not null default public.br_today(),
+  user_id  uuid not null references public.profiles(id) on delete cascade,
+  first_at timestamptz not null default now(),
+  last_at  timestamptz not null default now(),
+  secs     int  not null default 0,      -- time with the game open and visible
+  events   int  not null default 0,
+  screen   text not null default 'menu',
+  ref      text,                         -- map id for screens about one map
+  primary key (day, user_id)
+);
+create table if not exists public.activity (
+  id      bigint generated always as identity primary key,
+  at      timestamptz not null default now(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  kind    text not null,
+  ref     text
+);
+create index if not exists activity_at_idx on public.activity (at desc);
+create index if not exists activity_user_idx on public.activity (user_id);
+create index if not exists visits_user_idx on public.visits (user_id);
+alter table public.visits enable row level security;     -- no policies: RPC only
+alter table public.activity enable row level security;
+revoke all on public.visits from anon, authenticated;
+revoke all on public.activity from anon, authenticated;
+
+-- The client calls this about once a minute while the game is visible: the current screen plus
+-- what was started since the last call, as [[kind, ref], ...]. Unknown kinds are ignored.
+-- Screen 'away' = the tab was hidden or closed: the time until the next call is not play time.
+create or replace function public.track(p_screen text, p_ref text default null, p_events jsonb default '[]'::jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); today date := public.br_today(); had int; fresh boolean;
+begin
+  if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  if not exists (select 1 from public.profiles where id = uid) then return; end if;
+  insert into public.visits as v (day, user_id, screen, ref)
+    values (today, uid, left(coalesce(p_screen, 'menu'), 16), left(p_ref, 40))
+    on conflict (day, user_id) do update set
+      secs = v.secs + case when v.screen <> 'away' and now() - v.last_at < interval '150 seconds' then extract(epoch from now() - v.last_at)::int else 0 end,
+      last_at = now(), screen = excluded.screen, ref = excluded.ref
+    returning v.events, (xmax = 0) into had, fresh;
+  if fresh then                          -- first call of the day: drop what is too old to be shown
+    delete from public.activity where at < now() - interval '14 days';
+    delete from public.visits where day < today - 60;
+  end if;
+  if jsonb_typeof(p_events) = 'array' and had < 1000 then
+    insert into public.activity (user_id, kind, ref)
+      select uid, e->>0, left(e->>1, 40)
+      from jsonb_array_elements(p_events) with ordinality t(e, n)
+      where n <= 20 and jsonb_typeof(e) = 'array'
+        and e->>0 in ('solo', 'ghost', 'clear', 'race', 'room', 'edit', 'replay', 'tutorial')
+      order by n;
+    get diagnostics had = row_count;
+    if had > 0 then update public.visits set events = events + had where day = today and user_id = uid; end if;
+  end if;
+end $$;
+
+-- who may open the dashboard: admin accounts and the official account (src/shared/official.ts)
+create or replace function public.br_can_watch(p_uid uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select p_uid is not null and (p_uid = '12ea0bf2-dd29-4860-bd20-2dac33067ac7'::uuid
+    or exists (select 1 from public.br_admins where user_id = p_uid))
+$$;
+
+-- name of a published map; refs come from clients, so anything that is not a uuid is just unknown
+create or replace function public.br_map_name(p_ref text) returns text
+language sql stable security definer set search_path = public as $$
+  select name from public.maps
+  where id = case when p_ref ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then p_ref::uuid end
+$$;
+
+create or replace function public.dashboard() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare today date := public.br_today(); t0 timestamptz;
+begin
+  if not public.br_can_watch(auth.uid()) then raise exception 'not_allowed' using errcode = '42501'; end if;
+  t0 := today::timestamp at time zone 'Asia/Seoul';
+  return jsonb_build_object(
+    'now', now(),
+    'since', (select min(day) from public.visits),
+    'total', (select count(*) from public.profiles),
+    'online', (select count(distinct user_id) from public.visits
+               where day >= today - 1 and screen <> 'away' and last_at > now() - interval '150 seconds'),
+    'avg_secs', (select coalesce(avg(secs), 0)::int from public.visits where day = today),
+    'days', (select jsonb_agg(jsonb_build_object('day', d::date,
+        'visitors', (select count(*) from public.visits v where v.day = d::date),
+        'fresh', (select count(*) from public.profiles p where p.created_at >= d::date::timestamp at time zone 'Asia/Seoul'
+                                                         and p.created_at < (d::date + 1)::timestamp at time zone 'Asia/Seoul')) order by d)
+      from generate_series(today - 13, today, interval '1 day') d),
+    'kinds', (select coalesce(jsonb_object_agg(kind, n), '{}') from (select kind, count(*) n from public.activity where at >= t0 group by kind) k),
+    'users', (select coalesce(jsonb_agg(u order by u.last_at desc), '[]') from (
+      select p.id, p.nickname, p.level, p.look, p.created_at >= t0 as fresh, v.first_at, v.last_at, v.secs, v.screen, v.ref,
+             v.screen <> 'away' and v.last_at > now() - interval '150 seconds' as online,
+             public.br_map_name(v.ref) as map_name,
+             (select count(*) from public.activity a where a.user_id = p.id and a.at >= t0 and a.kind in ('solo', 'ghost')) as solo,
+             (select count(*) from public.activity a where a.user_id = p.id and a.at >= t0 and a.kind = 'race') as race,
+             (select count(*) from public.activity a where a.user_id = p.id and a.at >= t0 and a.kind = 'clear') as clears,
+             (select coalesce(jsonb_agg(t order by t.n desc), '[]') from (
+                select a.ref, count(*) n, public.br_map_name(a.ref) as map_name
+                from public.activity a where a.user_id = p.id and a.at >= t0 and a.ref is not null and a.kind in ('solo', 'ghost', 'race')
+                group by a.ref order by 2 desc limit 8) t) as played
+      from public.visits v join public.profiles p on p.id = v.user_id
+      where v.day = today order by v.last_at desc limit 200) u),
+    'feed', (select coalesce(jsonb_agg(f order by f.id desc), '[]') from (
+      select a.id, a.at, a.kind, a.ref, p.nickname, public.br_map_name(a.ref) as map_name
+      from public.activity a join public.profiles p on p.id = a.user_id order by a.id desc limit 60) f),
+    'maps', (select coalesce(jsonb_agg(t order by t.n desc), '[]') from (
+      select a.ref, count(*) n, public.br_map_name(a.ref) as map_name
+      from public.activity a where a.at >= t0 and a.ref is not null and a.kind in ('solo', 'ghost', 'race')
+      group by a.ref order by 2 desc limit 5) t));
+end $$;
+
+-- =====================================================================================
 -- owner tools: run from the SQL Editor only (no API role may call them)
 -- =====================================================================================
 create or replace function public.br_ban(p_uid uuid) returns void
@@ -769,6 +884,10 @@ revoke execute on function public.send_heart(uuid) from public, anon;
 revoke execute on function public.toggle_like(uuid) from public, anon;
 revoke execute on function public.bump_plays(uuid, int) from public, anon;
 revoke execute on function public.submit_record(text, int, text) from public, anon;
+revoke execute on function public.track(text, text, jsonb) from public, anon;
+revoke execute on function public.dashboard() from public, anon;
+grant execute on function public.track(text, text, jsonb) to authenticated;
+grant execute on function public.dashboard() to authenticated;
 grant execute on function public.my_profile() to authenticated;
 grant execute on function public.save_profile(jsonb, int) to authenticated;
 grant execute on function public.claim_admin(text) to authenticated;
@@ -785,6 +904,8 @@ revoke execute on function public.maps_after_delete() from public, anon, authent
 revoke execute on function public.br_ban(uuid) from public, anon, authenticated;
 revoke execute on function public.br_unban(uuid) from public, anon, authenticated;
 revoke execute on function public.br_check_ban(uuid) from public, anon, authenticated;
+revoke execute on function public.br_can_watch(uuid) from public, anon, authenticated;
+revoke execute on function public.br_map_name(text) from public, anon, authenticated;
 revoke execute on function public.br_replay_ticks(text) from public, anon, authenticated;
 revoke execute on function public.br_int(jsonb, text) from public, anon, authenticated;
 revoke execute on function public.br_level(int) from public, anon, authenticated;

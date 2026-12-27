@@ -6,6 +6,7 @@ import { settings } from '../../state/settings.ts';
 import { defaultLook } from '../../../shared/cosmetics.ts';
 import type { Recording } from '../../game/replay.ts';
 import { useApp, go, back, toast, errText, setMe } from '../../state/app.ts';
+import { note } from '../../state/track.ts';
 import type { MapFull } from '../../../shared/protocol.ts';
 import { Level } from '../../../shared/map.ts';
 import { GameView } from '../../game/view.ts';
@@ -69,6 +70,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
   const restart = () => {
     const r = runRef.current;
     if (!r) return;
+    if (result) note(ghostId ? 'ghost' : 'solo', map?.id ?? id); // another run after a finish; mid-run restarts don't count
     r.reset();
     r.paused = false;
     setPaused(false);
@@ -80,6 +82,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
   const onFinish = async (res: { inputs: string; ticks: number; stats: RunStats; valid: boolean }) => {
     const ms = Math.round(res.ticks * (1000 / 60));
     setResult({ ms, stats: res.stats, server: null, pending: true });
+    note('clear', map.id);
     try {
       const r = await backend!.submitRun(map.id, res.inputs, { jumps: res.stats.jumps, pads: res.stats.pads, checkpoints: res.stats.checkpoints });
       setMe(r.me);

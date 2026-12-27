@@ -26,7 +26,8 @@ export type Screen =
   | { name: 'tutorial' }
   | { name: 'shop' }
   | { name: 'myroom'; userId?: string }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'dashboard' };
 
 export interface Toast { id: number; text: string; kind: 'info' | 'good' | 'bad' | 'coin' }
 
@@ -58,7 +59,7 @@ export function setState(p: Partial<AppState> | ((s: AppState) => Partial<AppSta
   state = { ...state, ...patch };
   subs.forEach((f) => f());
 }
-function subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }
+export function subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }
 
 export function useApp<T>(sel: (s: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));

@@ -5,10 +5,12 @@ import { openBackend } from './net/backend.ts';
 import { getSupabase } from './net/supabase.ts';
 import { net } from './net/socket.ts';
 import { setState, getState, go, bindSocketEvents, wireRealtime, setMe, toast, errText } from './state/app.ts';
+import { startTracking } from './state/track.ts';
 import { audio } from './game/audio/audio.ts';
 
 export async function boot() {
   wireRealtime();
+  startTracking();
   setState({ screen: { name: 'boot' } });
   const prev = getState().backend;
   if (prev) await prev.flush().catch(() => undefined);

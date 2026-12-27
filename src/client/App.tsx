@@ -16,6 +16,7 @@ import { Profile } from './ui/screens/Profile.tsx';
 import { Shop } from './ui/screens/Shop.tsx';
 import { MyRoom } from './ui/screens/MyRoom.tsx';
 import { SettingsScreen } from './ui/screens/Settings.tsx';
+import { DashboardScreen } from './ui/screens/Dashboard.tsx';
 import { AttendanceModal, MissionsModal } from './ui/screens/Daily.tsx';
 
 export function App() {
@@ -48,6 +49,7 @@ export function App() {
     case 'shop': body = <Shop />; break;
     case 'myroom': body = <MyRoom userId={screen.userId} key={screen.userId ?? 'me'} />; break;
     case 'settings': body = <SettingsScreen />; break;
+    case 'dashboard': body = <DashboardScreen />; break;
   }
 
   return (
