@@ -111,10 +111,10 @@ export class OnlineRace {
     if (!this.spectator) this.input.attach();
     if (!this.spectator && !resume && start.startDash === true) {
       const charge = this.charge = new StartCharge();
-      this.offs.push(listenStartDash(() => {
+      this.offs.push(listenStartDash((late) => {
         const left = this.countdownMs();
         if (left <= 0) return false;
-        playTap(charge.press(left));
+        playTap(charge.press(left + late));
         return true;
       }));
     }
@@ -306,7 +306,8 @@ export class OnlineRace {
       }
       return out;
     }
-    const ahead = Math.max(0, Math.min(12, st - snap.t));
+    // the host applies this input one trip later than now, so look that much further ahead (~ the snapshot's age)
+    const ahead = Math.max(0, Math.min(24, (st - snap.t) * 2 - 1));
     for (const p of snap.p) {
       if (this.idByIdx[p[0]] === this.selfId) continue;
       const dead = (p[5] & 4) !== 0, finished = (p[5] & 8) !== 0;

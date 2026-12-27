@@ -168,7 +168,7 @@ test('catch-up closes a big gap but does not hand over the win', () => {
   a.x += 60 * TILE;
   sim(L, [a, b], 60 * 15, () => IN_RIGHT);
   const gap = (a.x - b.x) / TILE;
-  assert.ok(gap < 35, `60 tiles behind became ${gap.toFixed(1)}`);
+  assert.ok(gap < 45, `60 tiles behind became ${gap.toFixed(1)}`);
   assert.ok(gap > 0, 'still behind after running equally well');
 });
 

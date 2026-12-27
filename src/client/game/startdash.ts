@@ -7,6 +7,7 @@ import { audio } from './audio/audio.ts';
 /** Beats, in ms before the start (the numbers 3, 2, 1 fall on 3000, 2000, 1000). */
 export const BEATS = [2500, 2000, 1500, 1000, 500];
 export const PERFECT = 80, GOOD = 150; // ms around the beat
+const CHORD = 60;
 export type Judge = 'perfect' | 'good' | 'off';
 const POINTS: Record<Judge, number> = { perfect: 3, good: 2, off: -2 }; // 5 perfect beats = START_DASH.MAX
 /** Keys with their own job on the race screens. */
@@ -18,10 +19,14 @@ export class StartCharge {
   /** The latest tap, for the pop-up text (`n` counts taps). */
   last: { judge: Judge; n: number } | null = null;
   private lastSound = -1;
+  private lastTap = Infinity;
 
   /** One tap `left` ms before the start. Taps between beats, or twice on one beat, cost gauge. */
   press(left: number): Judge | null {
     if (left < BEATS[BEATS.length - 1] - GOOD) return null; // getting the fingers ready for the start is free
+    if (left > BEATS[0] + 250) return null; // so is tapping along with the "3"
+    if (this.lastTap - left < CHORD) return null; // two keys pressed together are one tap
+    this.lastTap = left;
     const i = Math.max(0, Math.round((BEATS[0] - left) / (BEATS[0] - BEATS[1]))); // nearest beat
     const d = Math.abs(BEATS[i] - left);
     const j: Judge = d > GOOD || this.hits[i] ? 'off' : d <= PERFECT ? 'perfect' : 'good';
@@ -40,15 +45,17 @@ export class StartCharge {
   }
 }
 
-/** Any key or a tap anywhere (except on buttons). Returns the detach function. */
-export function listenStartDash(tap: () => boolean): () => void {
+/** Any key or a tap anywhere (except on buttons). `late`: ms between the press and this call
+ *  (slow frames). Returns the detach function. */
+export function listenStartDash(tap: (late: number) => boolean): () => void {
+  const late = (e: Event) => Math.max(0, Math.min(250, performance.now() - e.timeStamp));
   const key = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || RESERVED.has(e.code) || /^F\d+$/.test(e.code)) return;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-    if (tap()) e.preventDefault(); // Enter must not press the button that started the run
+    if (tap(late(e))) e.preventDefault(); // Enter must not press the button that started the run
   };
-  const ptr = (e: PointerEvent) => { if (!(e.target as HTMLElement | null)?.closest?.('button')) tap(); };
+  const ptr = (e: PointerEvent) => { if (!(e.target as HTMLElement | null)?.closest?.('button')) tap(late(e)); };
   window.addEventListener('keydown', key);
   window.addEventListener('pointerdown', ptr, true);
   return () => { window.removeEventListener('keydown', key); window.removeEventListener('pointerdown', ptr, true); };

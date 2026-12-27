@@ -30,10 +30,15 @@ test('judging: on the beat fills the gauge, off the beat drains it', () => {
   assert.equal(tap([]).charge, 0);
   assert.equal(tap([2900, 2800, 100, 5]).charge, 0, 'before the first and after the last beat nothing counts');
   assert.equal(tap([2500, 2000, 1750]).charge, 4, 'a tap between beats costs 2');
-  assert.equal(tap([2500, 2000, 1990]).charge, 4, 'so does a second tap on the same beat');
-  assert.equal(tap([2750, 2500]).charge, 3, 'never below empty');
+  assert.equal(tap([2500, 2000, 1900]).charge, 4, 'so does a second tap on the same beat');
+  assert.equal(tap([2740, 2500]).charge, 3, 'never below empty');
   assert.equal(tap([...BEATS, 300, 100]).charge, START_DASH.MAX, 'holding a key ready for the start is free');
-  for (const every of [40, 70, 100, 130]) {
+  assert.equal(tap(BEATS.flatMap((b) => [b + 4, b - 4])).charge, START_DASH.MAX, 'two keys at once are one tap');
+  assert.equal(tap([3000, ...BEATS]).charge, START_DASH.MAX, 'tapping along with the "3" is free');
+  const three = new StartCharge();
+  three.press(3000);
+  assert.equal(three.last, null, 'and says nothing');
+  for (const every of [15, 40, 70, 100, 130]) {
     const c = tap(Array.from({ length: Math.floor(3000 / every) }, (_, i) => 3000 - i * every)).charge;
     assert.ok(c <= 3, `mashing every ${every} ms gives ${c}`);
   }

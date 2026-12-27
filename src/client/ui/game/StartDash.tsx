@@ -30,7 +30,7 @@ export function StartDash({ get }: { get: () => { charge: StartCharge | null; le
       if (!box.current || !word.current || !block.current || !frame.current || !gauge.current || !bar.current || !go.current) return;
       box.current.style.visibility = on ? 'visible' : 'hidden';
       if (!on || !charge) {
-        if (was && charge && charge.charge > 0 && left <= 0) {
+        if (was && charge && charge.charge > 0 && left <= 0 && left > -500) {
           go.current.textContent = charge.charge >= START_DASH.MAX ? '풀 대시!' : '출발 대시!';
           go.current.className = 'startdash-go';
           void go.current.offsetWidth; // restart the animation
@@ -48,6 +48,7 @@ export function StartDash({ get }: { get: () => { charge: StartCharge | null; le
         for (const el of [block.current, gauge.current]) { el.classList.remove('bad', 'hit'); void el.offsetWidth; el.classList.add(cls); }
       }
       const fresh = last && tapAt && now - tapAt < 420 ? last.judge : null;
+      if (!fresh) gauge.current.classList.remove('bad');
       const over = left < BEATS[BEATS.length - 1] - GOOD;
       word.current.textContent = fresh ? TEXT[fresh] : over ? '출발!' : hint;
       word.current.className = 'word ' + (fresh ?? '');

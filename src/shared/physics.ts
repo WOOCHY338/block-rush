@@ -91,8 +91,9 @@ export const DRAFT = {
   /** catch-up: everyone behind the leader runs faster the further back they are, so beginners stay in the race */
   CATCHUP_FROM: 8 * TILE,
   CATCHUP_RANGE: 52 * TILE, // full strength at 60 tiles behind
-  CATCHUP_SPEED: 0.25, // +25 % max run speed at full strength
-  CATCHUP_STEPS: 25, // strength moves in steps (1 % speed each), so client and host rarely disagree
+  // +15 % max run speed at full strength; more makes players who time jumps by habit overshoot and die
+  CATCHUP_SPEED: 0.15,
+  CATCHUP_STEPS: 15, // strength moves in steps (1 % speed each), so client and host rarely disagree
 };
 
 /** Per-tick multiplayer context for the draft system, decided by whoever runs the race. */

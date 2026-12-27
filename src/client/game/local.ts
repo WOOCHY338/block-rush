@@ -70,15 +70,15 @@ export class LocalRun {
     this.opts = opts;
     this.ghost = opts.ghost ? new ReplayRunner(level, opts.ghost.inputs, opts.airJumps, opts.dashes ?? 0) : null;
     this.input.attach();
-    this.unlisten = opts.countdown ? listenStartDash(() => this.tap()) : () => undefined;
+    this.unlisten = opts.countdown ? listenStartDash((late) => this.tap(late)) : () => undefined;
     this.reset();
   }
 
   destroy() { this.input.detach(); this.unlisten(); }
 
-  private tap(): boolean {
+  private tap(late: number): boolean {
     if (!this.start || this.paused || this.countdownLeft <= 0) return false;
-    playTap(this.start.press(this.countdownLeft - (performance.now() - this.frameAt)));
+    playTap(this.start.press(this.countdownLeft - (performance.now() - this.frameAt) + late));
     return true;
   }
 
