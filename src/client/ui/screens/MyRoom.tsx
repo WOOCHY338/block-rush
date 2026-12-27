@@ -1,12 +1,13 @@
 // My Room: decorate a small pixel room with owned furniture, wallpaper and floor. Other
 // players can visit it from a profile and leave one heart per day.
 import { useEffect, useRef, useState } from 'react';
-import { Btn, Icon, TopBar, Modal } from '../common.tsx';
+import { Btn, Icon, TopBar, Modal, useCompact } from '../common.tsx';
 import { useApp, go, back, toast, errText, setMe } from '../../state/app.ts';
 import { ITEMS, getItem, ROOM_W, ROOM_H, ROOM_FLOOR_ROW, type RoomLayout, type PlacedItem, type Look } from '../../../shared/cosmetics.ts';
 import type { PublicProfile } from '../../../shared/profile.ts';
 import { drawRoomBackground, getFurnitureSprite, itemIconURL } from '../../game/art/items.ts';
 import { getCharFrame, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from '../../game/art/character.ts';
+import { isTouchDevice } from '../../game/input.ts';
 import { audio } from '../../game/audio/audio.ts';
 
 const CELL = 16;
@@ -38,6 +39,7 @@ function RoomCanvas({ room, look, editing, selected, ghost, onCell, onPointer }:
   const wrap = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const [scale, setScale] = useState(3);
+  const compact = useCompact();
   const st = useRef({ room, look, editing, selected, ghost });
   st.current = { room, look, editing, selected, ghost };
 
@@ -45,11 +47,14 @@ function RoomCanvas({ room, look, editing, selected, ghost, onCell, onPointer }:
     const el = wrap.current!;
     const ro = new ResizeObserver(() => {
       const r = el.getBoundingClientRect();
-      setScale(Math.max(1, Math.floor(Math.min((r.width - 8) / PW, (r.height - 8) / PH))));
+      if (compact) { // small screens: largest size that still maps to whole device pixels
+        const d = Math.max(1, window.devicePixelRatio || 1);
+        setScale(Math.max(1, Math.floor(Math.min(r.width / PW, r.height / PH) * d + 0.02) / d));
+      } else setScale(Math.max(1, Math.floor(Math.min((r.width - 8) / PW, (r.height - 8) / PH))));
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [compact]);
 
   useEffect(() => {
     const c = cv.current!;
@@ -120,12 +125,12 @@ function RoomCanvas({ room, look, editing, selected, ghost, onCell, onPointer }:
   };
 
   return (
-    <div ref={wrap} className={'room-view px sunk' + (editing ? ' editing' : '')} style={{ minHeight: 260, flex: 1, minWidth: 0 }}>
+    <div ref={wrap} className={'room-view px sunk' + (editing ? ' editing' : '')} style={{ flex: 1, minWidth: 0 }}>
       <canvas
         ref={cv}
         width={PW}
         height={PH}
-        style={{ width: PW * scale, height: PH * scale, imageRendering: 'pixelated', touchAction: 'none' }}
+        style={{ width: PW * scale, height: PH * scale, imageRendering: 'pixelated', touchAction: editing ? 'none' : 'manipulation' }}
         onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); const c = cell(e); onCell?.(c.cx, c.cy, 'down'); }}
         onPointerMove={(e) => { const c = cell(e); onCell?.(c.cx, c.cy, 'move'); }}
         onPointerUp={(e) => { const c = cell(e); onCell?.(c.cx, c.cy, 'up'); }}
@@ -166,7 +171,7 @@ function VisitRoom({ userId }: { userId: string }) {
       <div className="content col" style={{ flex: 1, minHeight: 0 }}>
         {user ? (
           <>
-            <div className="row">
+            <div className="row room-tools">
               <span className="chip"><Icon name="heart" tint="#ff6475" />{hearts}</span>
               <span className="small muted">Lv.{user.level} · 가구 {user.room.items.length}개</span>
               <div className="grow" />
@@ -196,6 +201,7 @@ function OwnRoom() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<'furniture' | 'wallpaper' | 'floor'>('furniture');
   const [leave, setLeave] = useState(false);
+  const touch = isTouchDevice();
   const drag = useRef<{ i: number; ox: number; oy: number; moved: boolean } | null>(null);
   const dirty = JSON.stringify(room) !== JSON.stringify(me.profile.room);
 
@@ -287,17 +293,17 @@ function OwnRoom() {
   return (
     <div className="screen">
       <TopBar title="마이룸" icon="room" onBack={() => { if (dirty) setLeave(true); else back(); }}
-        right={<Btn size="sm" icon="shop" onClick={() => go({ name: 'shop' })}>상점</Btn>} />
+        right={<Btn size="sm" icon="shop" onClick={() => go({ name: 'shop' })} aria-label="상점"><span className="hide-sm">상점</span></Btn>} />
       <div className="myroom">
-        <div className="col" style={{ minHeight: 0 }}>
-          <div className="row">
+        <div className={'col myroom-main' + (editing ? ' editing' : '')}>
+          <div className="row room-tools">
             <span className="chip"><Icon name="heart" tint="#ff6475" />받은 하트 {me.profile.roomHearts}</span>
-            <span className="small muted">가구 {room.items.length}/{MAX_ITEMS}</span>
+            <span className="small muted cnt">가구 {room.items.length}/{MAX_ITEMS}</span>
             <div className="grow" />
             {editing ? (
               <>
-                {selected >= 0 && <Btn size="sm" icon="refresh" onClick={flipSel}>뒤집기 (F)</Btn>}
-                {selected >= 0 && <Btn size="sm" variant="danger" icon="trash" onClick={removeSel}>치우기 (Del)</Btn>}
+                {selected >= 0 && <Btn size="sm" icon="refresh" onClick={flipSel}>{touch ? '뒤집기' : '뒤집기 (F)'}</Btn>}
+                {selected >= 0 && <Btn size="sm" variant="danger" icon="trash" onClick={removeSel}>{touch ? '치우기' : '치우기 (Del)'}</Btn>}
                 <Btn size="sm" onClick={cancel}>취소</Btn>
                 <Btn size="sm" variant="primary" icon="save" disabled={busy || !dirty} onClick={() => void save()}>저장</Btn>
               </>
@@ -309,17 +315,19 @@ function OwnRoom() {
                 onCell={onCell} onPointer={(inside) => { if (!inside) setGhost(null); }} />
             </div>
           </div>
-          {editing && <div className="small muted">{pick ? '방을 눌러 가구를 놓으세요. Esc로 취소.' : '가구를 끌어서 옮기고, 선택 후 F 뒤집기 · Del 치우기.'}</div>}
+          {editing && <div className="small muted">{touch
+            ? (pick ? '방을 눌러 가구를 놓으세요.' : '가구를 끌어서 옮기세요. 누르면 뒤집거나 치울 수 있어요.')
+            : (pick ? '방을 눌러 가구를 놓으세요. Esc로 취소.' : '가구를 끌어서 옮기고, 선택 후 F 뒤집기 · Del 치우기.')}</div>}
         </div>
 
-        <div className="px col" style={{ padding: 12, minHeight: 0 }}>
+        <div className="px col myroom-side">
           <div className="tabs">
             {(['furniture', 'wallpaper', 'floor'] as const).map((t) => (
               <button key={t} className={'tab' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>{t === 'furniture' ? '가구' : t === 'wallpaper' ? '벽지' : '바닥'}</button>
             ))}
           </div>
           {!editing && <div className="small muted">'꾸미기'를 누르면 가구를 배치할 수 있어요.</div>}
-          <div style={{ overflow: 'auto', flex: 1, minHeight: 0 }}>
+          <div className="myroom-list">
             {tab === 'furniture' ? (
               furniture.length === 0 ? (
                 <div className="col" style={{ alignItems: 'center', padding: 20, gap: 10 }}>

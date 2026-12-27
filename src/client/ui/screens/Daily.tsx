@@ -37,7 +37,7 @@ export function AttendanceModal() {
   return (
     <Modal title="출석체크" icon="calendar" onClose={close} width={620}
       foot={<>
-        <span className="muted small grow">총 {a.total}일 출석 · 하루라도 빠지면 연속 기록이 1일차부터 다시 시작돼요.</span>
+        <span className="muted small grow att-note">총 {a.total}일 출석 · 하루라도 빠지면 연속 기록이 1일차부터 다시 시작돼요.</span>
         <Btn variant="gold" icon="gift" disabled={a.checkedToday || busy} onClick={check} sfx={null}>{a.checkedToday ? '내일 또 만나요' : '오늘 출석하기'}</Btn>
       </>}>
       <div className="row" style={{ marginBottom: 12, justifyContent: 'space-between' }}>

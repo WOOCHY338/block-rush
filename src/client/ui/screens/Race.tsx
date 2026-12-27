@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Btn, Icon, Avatar, fmtMs, OfficialMark } from '../common.tsx';
-import { GameHost } from '../game/GameHost.tsx';
+import { Btn, Icon, Avatar, Modal, fmtMs, OfficialMark } from '../common.tsx';
+import { GameHost, tapProps } from '../game/GameHost.tsx';
+import { phoneUI, raceClass } from '../../game/input.ts';
 import { StartDash } from '../game/StartDash.tsx';
 import { useApp, go, setState, leaveRoom, selfId } from '../../state/app.ts';
 import { GameView } from '../../game/view.ts';
@@ -51,6 +52,7 @@ export function RaceScreen() {
   const draftBarRef = useRef<HTMLElement>(null);
   const draftBoxRef = useRef<HTMLDivElement>(null);
   const [draftPop, setDraftPop] = useState(0);
+  const [leaving, setLeaving] = useState(false); // touch: "leave the race?"
   const [chase, setChase] = useState(0); // catch-up speed bonus in %
 
   useEffect(() => {
@@ -68,7 +70,7 @@ export function RaceScreen() {
 
   if (!race || !me) {
     return (
-      <div className="race" style={{ display: 'grid', placeItems: 'center' }}>
+      <div className={raceClass()} style={{ display: 'grid', placeItems: 'center' }}>
         <Btn onClick={() => go({ name: room ? 'room' : 'lobby' }, { replace: true })}>돌아가기</Btn>
       </div>
     );
@@ -82,11 +84,14 @@ export function RaceScreen() {
     if (pick) sessionStorage.setItem('br.pickMap', '1');
   };
 
+  const quit = () => { leaveRoom(); setState({ race: null }); go({ name: 'lobby' }, { replace: true }); };
+  const host = room?.hostId === myId;
+
   const humanRank = (n: number) => `${n}등`;
   const connected = new Set((room?.members ?? []).filter((m) => m.connected).map((m) => m.id));
 
   return (
-    <div className="race">
+    <div className={raceClass()}>
       <GameHost
         key={race.start.raceId}
         create={(el) => {
@@ -137,6 +142,12 @@ export function RaceScreen() {
             <div className="small muted">경과 시간</div>
             <span className="hud-time" ref={timeRef}>00:00.00</span>
           </div>
+          {phoneUI() && !finished && (
+            <>
+              <div className="grow" />
+              <Btn size="sm" icon="close" aria-label="나가기" {...tapProps(() => { sessRef.current?.input.clearTouch(); setLeaving(true); })}><span className="lb">나가기</span></Btn>
+            </>
+          )}
         </div>
         {remain !== null && !finished && (
           <div className={'endtimer' + (remain <= 3 ? ' urgent' : '')}>
@@ -144,7 +155,7 @@ export function RaceScreen() {
             <div className="big">{remain}초</div>
           </div>
         )}
-        <div className="hud-rank">
+        <div className={'hud-rank' + (count > 0 ? ' pre' : '')}>
           {live.map((r, i) => (
             <div key={r.id} className={'r' + (r.self ? ' me' : '') + (r.rank ? ' fin' : '')} style={{ opacity: r.connected ? 1 : 0.5 }}>
               <span className={r.rank === 1 ? 'gold' : ''} style={{ fontFamily: 'var(--f-big)' }}>{r.rank ?? i + 1}</span>
@@ -175,8 +186,14 @@ export function RaceScreen() {
             <div className="muted">{myRank === 1 ? '우승을 축하해요! 다른 플레이어는 10초 안에 들어와야 해요.' : '완주! 결과를 기다리는 중...'}</div>
           </div>
         )}
-        {(stale || conn !== 'online') && !finished && <div className="hud-box" style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', color: 'var(--accent2)' }}>방장과의 연결이 불안정해요. 다시 연결하는 중...</div>}
+        {(stale || conn !== 'online') && !finished && <div className="hud-box hud-conn" style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', color: 'var(--accent2)' }}>방장과의 연결이 불안정해요. 다시 연결하는 중...</div>}
         <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프{(race.start.settings.dashes ?? 0) > 0 && <> <span className="kbd">Shift</span>러시 대시</>}</div>
+        {leaving && !finished && (
+          <Modal title="레이스에서 나갈까요?" icon="door" onClose={() => setLeaving(false)} width={340}
+            foot={<><Btn onClick={() => setLeaving(false)}>계속 달리기</Btn><Btn variant="danger" icon="close" onClick={quit}>나가기</Btn></>}>
+            <p>{host ? '방장이 나가면 방이 닫혀요. 다른 친구들도 모두 나가게 돼요.' : '지금 나가면 이 레이스로 돌아올 수 없어요.'}</p>
+          </Modal>
+        )}
         {finished && (
           <div className="modal-bg" style={{ background: 'rgba(5,7,13,0.7)' }}>
             <div className="results col" style={{ gap: 12 }}>
@@ -189,7 +206,7 @@ export function RaceScreen() {
                 const mine = finished.rows.find((r) => r.userId === myId);
                 if (!mine?.reward) return null;
                 return (
-                  <div className="px row" style={{ padding: '10px 14px', gap: 14 }}>
+                  <div className="px row res-reward" style={{ padding: '10px 14px', gap: 14 }}>
                     <span className="grow">{mine.finished ? `${mine.rank}위 보상` : '참가 보상'}</span>
                     <span className="chip coin"><Icon name="coin" />+{mine.reward.coins}</span>
                     <span className="chip">EXP +{mine.reward.xp}</span>
@@ -198,10 +215,10 @@ export function RaceScreen() {
                   </div>
                 );
               })()}
-              <div className="row">
+              <div className="row res-foot">
                 <Btn variant="primary" size="lg" icon="refresh" className="grow" onClick={() => toRoom()}>다시 플레이</Btn>
                 <Btn size="lg" icon="maps" className="grow" onClick={() => toRoom(true)}>{room?.hostId === myId ? '다음 맵 선택' : '대기실로'}</Btn>
-                <Btn size="lg" icon="users" className="grow" onClick={() => { leaveRoom(); setState({ race: null }); go({ name: 'lobby' }, { replace: true }); }}>공방으로</Btn>
+                <Btn size="lg" icon="users" className="grow" onClick={quit}>공방으로</Btn>
               </div>
             </div>
           </div>

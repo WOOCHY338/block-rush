@@ -5,6 +5,7 @@ import { net } from '../../net/socket.ts';
 import { TURN_KEY, hasTurn } from '../../net/p2p.ts';
 import type { MapSummary, MapMode } from '../../../shared/protocol.ts';
 import { THEME_NAMES } from '../../../shared/tiles.ts';
+import { isTouchDevice } from '../../game/input.ts';
 import { MAX_ROOM_PLAYERS } from '../../../shared/protocol.ts';
 
 export function MapPicker({ value, onPick, onClose }: { value?: string; onPick: (m: MapSummary) => void; onClose: () => void }) {
@@ -21,19 +22,19 @@ export function MapPicker({ value, onPick, onClose }: { value?: string; onPick: 
   }, [backend, tab, q]);
   return (
     <Modal title="맵 선택" icon="maps" onClose={onClose} width={760}>
-      <div className="row" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
+      <div className="row pick-tools">
         <div className="tabs">
           {([['recommended', '추천'], ['popular', '인기'], ['new', '최신'], ['mine', '내 맵']] as const).map(([id, l]) => (
             <button key={id} className={'tab' + (tab === id ? ' on' : '')} onClick={() => setTab(id)}>{l}</button>
           ))}
         </div>
         <div className="grow" />
-        {tab !== 'mine' && <input className="input" placeholder="검색" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 180 }} />}
+        {tab !== 'mine' && <input className="input" placeholder="검색" value={q} onChange={(e) => setQ(e.target.value)} />}
       </div>
-      <div className="list px sunk" style={{ maxHeight: 420, overflow: 'auto' }}>
+      <div className="list px sunk pick-list">
         {items.length === 0 && <div className="empty">맵이 없어요.</div>}
         {items.map((m) => (
-          <div key={m.id} className={'list-row' + (m.id === value ? ' sel' : '')} style={{ gridTemplateColumns: '128px 1fr auto' }} onClick={() => onPick(m)}>
+          <div key={m.id} className={'list-row pick-row' + (m.id === value ? ' sel' : '')} onClick={() => onPick(m)}>
             <MapThumb map={m} className="thumb" />
             <div className="col" style={{ gap: 2 }}>
               <span>{m.name} {m.official && <span className="badge-official">공식</span>} {m.status === 'draft' && <span className="badge-draft">임시저장</span>}</span>
@@ -90,7 +91,7 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
           </div>
           <div className="field">
             <label>최대 인원</label>
-            <div className="seg">{[2, 3, 4, 5, 6, 7, 8].map((n) => <Btn key={n} size="sm" on={max === n} onClick={() => setMax(n)}>{n}명</Btn>)}</div>
+            <div className="seg seven">{[2, 3, 4, 5, 6, 7, 8].map((n) => <Btn key={n} size="sm" on={max === n} onClick={() => setMax(n)}>{n}명</Btn>)}</div>
           </div>
           <div className="field">
             <label>맵 선택 방식</label>
@@ -101,7 +102,7 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
           </div>
           <div className="field">
             <label>{mode === 'random' ? '첫 판 맵 (이후 랜덤)' : '맵'}</label>
-            <button className="px p2 list-row" style={{ gridTemplateColumns: '112px 1fr auto', border: 0, color: 'inherit', textAlign: 'left' }} onClick={() => setPicking(true)}>
+            <button className="px p2 list-row pick-current" style={{ border: 0, color: 'inherit', textAlign: 'left' }} onClick={() => setPicking(true)}>
               {map ? <MapThumb map={map} className="thumb" /> : <span />}
               <span className="col" style={{ gap: 2 }}><span>{map?.name ?? '선택해 주세요'}</span><span className="small muted">{map?.authorName}</span></span>
               <span className="small cyan">변경</span>
@@ -200,11 +201,10 @@ export function Lobby() {
   };
 
   const list = rooms.filter((r) => (!filter || r.name.includes(filter) || r.mapName.includes(filter) || r.hostName.includes(filter)) && (!onlyOpen || (r.phase === 'waiting' && r.players < r.maxPlayers && !r.locked)));
-  const cols = '56px minmax(0, 1.4fr) minmax(0, 1fr) 90px 80px 90px';
 
   return (
     <div className="screen">
-      <TopBar title="공방" icon="users" onBack={() => go({ name: 'menu' })} right={<Btn size="sm" icon="settings" onClick={() => setHelp(true)}>연결 도움말</Btn>} />
+      <TopBar title="공방" icon="users" onBack={() => go({ name: 'menu' })} right={<Btn size="sm" icon="settings" onClick={() => setHelp(true)} aria-label="연결 도움말"><span className="hide-sm">연결 도움말</span></Btn>} />
       <div className="content">
         <div className="wrap col" style={{ gap: 12 }}>
           {!mode && (
@@ -230,15 +230,15 @@ export function Lobby() {
               {status.hint && <span className="small"><a href="#" className="cyan" onClick={(e) => { e.preventDefault(); setHelp(true); }}>TURN 서버 설정하기</a></span>}
             </div>
           )}
-          <div className="row" style={{ flexWrap: 'wrap' }}>
+          <div className="row lobby-tools">
             <Btn variant="primary" size="lg" icon="bolt" disabled={!usable} onClick={quick}>빠른 입장</Btn>
             <Btn size="lg" icon="plus" disabled={!usable} onClick={() => setCreating(true)}>방 만들기</Btn>
             <div className="grow" />
-            <input className="input" style={{ width: 200 }} placeholder="방 이름 · 맵 · 방장 검색" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <input className="input" placeholder="방 이름 · 맵 · 방장 검색" value={filter} onChange={(e) => setFilter(e.target.value)} />
             <Btn size="sm" on={onlyOpen} onClick={() => setOnlyOpen(!onlyOpen)}>입장 가능한 방만</Btn>
           </div>
           <div className="px">
-            <div className="list-head" style={{ gridTemplateColumns: cols }}>
+            <div className="list-head lobby-row">
               <span>번호</span><span>방 이름</span><span>맵</span><span>난이도</span><span>인원</span><span>상태</span>
             </div>
             {!mode && <div className="empty">공방이 꺼져 있어요.</div>}
@@ -252,13 +252,13 @@ export function Lobby() {
               const full = r.players >= r.maxPlayers;
               const playing = r.phase !== 'waiting';
               return (
-                <div key={r.id} className="list-row" style={{ gridTemplateColumns: cols, opacity: full || playing ? 0.6 : 1 }} onClick={() => !playing && !full && usable && join(r.id)}>
-                  <span className="muted" style={{ fontFamily: 'var(--f-mono)' }}>{String(r.id).padStart(3, '0')}</span>
-                  <span className="row ell" style={{ gap: 6 }}>{r.locked && <Icon name="lock" scale={1} tint="#ffd65c" />}<span className="ell">{r.name}</span><span className="small dim hide-sm">· {r.hostName}</span></span>
-                  <span className="ell">{r.mapName}<span className="small dim"> · {THEME_NAMES[r.mapTheme as 'meadow'] ?? ''}</span></span>
+                <div key={r.id} className="list-row lobby-row" style={{ opacity: full || playing ? 0.6 : 1 }} onClick={() => !playing && !full && usable && join(r.id)}>
+                  <span className="muted c-no" style={{ fontFamily: 'var(--f-mono)' }}>{String(r.id).padStart(3, '0')}</span>
+                  <span className="row ell c-name" style={{ gap: 6 }}>{r.locked && <Icon name="lock" scale={1} tint="#ffd65c" />}<span className="ell">{r.name}</span><span className="small dim hide-sm">· {r.hostName}</span></span>
+                  <span className="ell c-map">{r.mapName}<span className="small dim"> · {THEME_NAMES[r.mapTheme as 'meadow'] ?? ''}</span></span>
                   <Diff d={r.mapDifficulty} />
                   <span><span className={full ? 'red' : ''}>{r.players}</span>/{r.maxPlayers}</span>
-                  <span className={playing ? 'gold' : full ? 'red' : 'green'}>{playing ? '게임 중' : full ? '가득 참' : '대기 중'}</span>
+                  <span className={'c-state ' + (playing ? 'gold' : full ? 'red' : 'green')}>{playing ? '게임 중' : full ? '가득 참' : '대기 중'}</span>
                 </div>
               );
             })}
@@ -271,7 +271,7 @@ export function Lobby() {
         <Modal title="비밀번호 입력" icon="lock" onClose={() => setPwFor(null)} width={360}
           foot={<><Btn onClick={() => setPwFor(null)}>취소</Btn><Btn variant="primary" disabled={!!busy} onClick={() => join(pwFor, pw)}>입장</Btn></>}>
           <form onSubmit={(e) => { e.preventDefault(); void join(pwFor, pw); }}>
-            <input className="input" style={{ width: '100%' }} autoFocus type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="비밀번호" />
+            <input className="input" style={{ width: '100%' }} autoFocus={!isTouchDevice()} type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="비밀번호" />
           </form>
         </Modal>
       )}

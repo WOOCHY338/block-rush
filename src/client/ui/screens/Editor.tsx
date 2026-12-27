@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Btn, Icon, Modal, Diff, fmtMs, Check } from '../common.tsx';
 import { GameHost } from '../game/GameHost.tsx';
+import { phoneUI, raceClass, touchShown } from '../../game/input.ts';
 import { useApp, back, go, toast, errText, setMe, refreshMe } from '../../state/app.ts';
 import { EditorCore, PALETTE_GROUPS, type Tool } from '../../editor/core.ts';
 import { tileDef, THEMES, THEME_NAMES, BGMS, BGM_NAMES, DIFFICULTY_NAMES, T, type ThemeId } from '../../../shared/tiles.ts';
@@ -84,7 +85,7 @@ export function EditorScreen({ id }: { id?: string | null }) {
 
   useEffect(() => { audio.music('none'); return () => audio.music('menu'); }, []);
 
-  if (!loaded) return <div className="editor" />;
+  if (!loaded) return <div className={'editor' + (phoneUI() ? ' tc' : '')} />;
   return <EditorInner initial={loaded} />;
 }
 
@@ -269,10 +270,11 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
 
   const counts = core?.counts() ?? { start: 0, finish: 0, cp: 0, movers: 0 };
   const selMover = core && core.selMover >= 0 ? core.movers[core.selMover] : null;
+  const phone = phoneUI();
   const statusLabel = doc.status === 'published' ? '출시됨' : doc.id ? '임시저장' : '새 맵';
 
   return (
-    <div className="editor">
+    <div className={'editor' + (phone ? ' tc' : '')}>
       <div className="ed-top">
         <Btn size="sm" variant="ghost" icon="back" onClick={leave}><span className="ed-lbl">나가기</span></Btn>
         <div className="ed-sep" />
@@ -289,13 +291,13 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
         <Btn size="sm" icon="zoom_in" onClick={() => core?.applyZoom(core.zoom + 1, null)} title="확대 (+)" />
         <Btn size="sm" icon="grid" on={core?.grid} onClick={() => { if (core) { core.grid = !core.grid; redraw(); } }} title="격자 (G)" />
         <div className="grow" />
-        <Btn size="sm" icon="info" variant="ghost" onClick={() => setModal('help')} title="단축키 (F1)" />
+        <Btn size="sm" icon="info" variant="ghost" onClick={() => setModal('help')} title={phone ? '도움말' : '단축키 (F1)'} />
         <Btn size="sm" icon="test" onClick={() => startTest(false)} title="처음부터 테스트 (T)"><span className="ed-lbl">테스트</span></Btn>
         <Btn size="sm" icon="save" disabled={!!busy} onClick={() => void save()} title="저장 (Ctrl+S)"><span className="ed-lbl">{busy === 'save' ? '저장 중' : '저장'}</span></Btn>
         {doc.status === 'published'
           ? <Btn size="sm" variant="primary" icon="upload" disabled={!!busy} onClick={() => void publish()} title="업데이트 출시"><span className="ed-lbl">업데이트 출시</span></Btn>
           : <Btn size="sm" variant="primary" icon="upload" disabled={!!busy} onClick={() => void publish()} title="출시하기"><span className="ed-lbl">출시하기</span></Btn>}
-        <Btn size="sm" className="ed-panel-btn" icon="settings" on={panel} onClick={() => setPanel(!panel)} />
+        <Btn size="sm" className="ed-panel-btn" title="맵 설정" icon="settings" on={panel} onClick={() => setPanel(!panel)} />
       </div>
 
       <div className="ed-left">
@@ -328,12 +330,25 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
             </div>
           </div>
         ))}
-        <div className="small muted" style={{ lineHeight: 1.6 }}>
+        <div className="small muted ed-mouse" style={{ lineHeight: 1.6 }}>
           좌클릭 배치 · 우클릭 지우기<br />Alt+클릭 스포이드 · 휠 확대<br />Space+드래그 / 휠 클릭 이동
         </div>
       </div>
 
       <div className="ed-canvas" ref={canvasRef} />
+
+      {phone && core && (core.sel || selMover || (core.tool === 'select' && core.clipboard)) && (
+        <div className="ed-acts">
+          {selMover
+            ? <><Btn icon="settings" onClick={() => setPanel(true)}>발판 설정</Btn><Btn icon="trash" onClick={() => core.deleteSelection()}>삭제</Btn></>
+            : <>
+              {core.sel && <Btn onClick={() => { core.copySelection(); toast('복사했어요. 붙여넣을 칸을 누른 뒤 붙여넣기를 누르세요.'); redraw(); }}>복사</Btn>}
+              {core.clipboard && <Btn onClick={() => core.paste()}>붙여넣기</Btn>}
+              {core.sel && <Btn icon="trash" onClick={() => core.deleteSelection()}>삭제</Btn>}
+              {core.sel && <Btn icon="close" aria-label="선택 해제" onClick={() => { core.sel = null; redraw(); }} />}
+            </>}
+        </div>
+      )}
 
       <div className={'ed-right' + (panel ? ' show' : '')}>
         {selMover && core ? (
@@ -409,12 +424,12 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
       </div>
 
       <div className="ed-status">
-        <span>{core?.hover ? `X ${core.hover.tx}  Y ${core.hover.ty}` : '—'}</span>
-        <span>{TOOLS.find((t) => t.id === core?.tool)?.name}</span>
-        {(core?.tool === 'brush' || core?.tool === 'rect') && <span>{tileDef(core.tile)?.name}</span>}
+        <span className="ed-xy">{core?.hover ? `X ${core.hover.tx}  Y ${core.hover.ty}` : '—'}</span>
+        <span>{phone && core?.tool === 'select' ? '선택' : phone && core?.tool === 'hand' ? '화면 이동' : TOOLS.find((t) => t.id === core?.tool)?.name}</span>
+        {(core?.tool === 'brush' || core?.tool === 'rect') && <span className="ed-tile">{tileDef(core.tile)?.name}{phone && tileDef(core.tile)?.desc ? ` · ${tileDef(core.tile)!.desc}` : ''}</span>}
         {core?.sel && <span>선택 {Math.abs(core.sel.x1 - core.sel.x0) + 1}×{Math.abs(core.sel.y1 - core.sel.y0) + 1}</span>}
-        <div className="grow" />
-        <span>T 테스트 · Shift+T 마우스 위치부터 · Ctrl+S 저장</span>
+        {!phone && <><div className="grow" />
+        <span>T 테스트 · Shift+T 마우스 위치부터 · Ctrl+S 저장</span></>}
       </div>
 
       {test && (
@@ -457,9 +472,16 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
         </Modal>
       )}
       {modal === 'help' && (
-        <Modal title="에디터 단축키" icon="info" onClose={() => setModal(null)} width={420}>
+        <Modal title={phone ? '에디터 도움말' : '에디터 단축키'} icon="info" onClose={() => setModal(null)} width={420}>
           <div className="keys">
-            {[
+            {(phone ? [
+              ['한 손가락', '배치 (끌면 연속 배치)'],
+              ['두 손가락', '화면 이동 · 벌리거나 오므려 확대 / 축소'],
+              ['선택 도구', '끌어서 고른 뒤 복사, 붙여넣기, 삭제'],
+              ['움직이는 발판', '누르면 새로 놓고, 놓인 발판은 끌어서 옮겨요'],
+              ['설정 버튼', '맵 이름, 테마, 크기, 공개 설정'],
+              ['블록 설명', '블록을 고르면 아래 줄에 나와요'],
+            ] : [
               ['B / R / E / V / M / H', '그리기 / 사각형 / 지우개 / 선택 / 움직이는 발판 / 이동'],
               ['좌클릭 · 드래그', '배치 (드래그로 연속 배치)'],
               ['우클릭 · 드래그', '지우기'],
@@ -475,7 +497,7 @@ function EditorInner({ initial }: { initial: { settings: MapSettings; data: MapD
               ['Ctrl+S', '저장'],
               ['테스트: Shift / X / K', '러시 대시 (맵 설정에서 허용 시, 러시 오브로도 충전)'],
               ['기믹 타일', '팔레트에 마우스를 올리면 설명이 나와요'],
-            ].map(([k, v]) => (
+            ]).map(([k, v]) => (
               <div key={k} className="row" style={{ justifyContent: 'space-between', gap: 12, padding: '4px 0' }}>
                 <span className="kbd">{k}</span><span className="small muted" style={{ textAlign: 'right' }}>{v}</span>
               </div>
@@ -523,7 +545,7 @@ function ResizeModal({ w, h, onClose, onApply }: { w: number; h: number; onClose
         <div className="field grow"><label>세로 ({MAP_LIMITS.minH}–{MAP_LIMITS.maxH})</label><input className="input" type="number" value={nh} onChange={(e) => setH(e.target.value)} /></div>
       </div>
       <p className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
-        바닥(왼쪽 아래) 기준으로 늘리거나 줄여요.{shrink && <><br /><span style={{ color: 'var(--danger)' }}>줄어든 영역의 블록은 지워져요. (Ctrl+Z로 되돌리기 가능)</span></>}
+        바닥(왼쪽 아래) 기준으로 늘리거나 줄여요.{shrink && <><br /><span style={{ color: 'var(--bad)' }}>줄어든 영역의 블록은 지워져요. {phoneUI() ? '(실행 취소로 되돌릴 수 있어요)' : '(Ctrl+Z로 되돌리기 가능)'}</span></>}
       </p>
     </Modal>
   );
@@ -551,7 +573,7 @@ function TestPlay({ data, settings, fromHere, look, name, onClose }: {
   const finish = () => onClose(done && done.valid ? { inputs: done.inputs, ms: done.ms } : null);
 
   return (
-    <div className="race" style={{ position: 'fixed', inset: 0, zIndex: 20 }}>
+    <div className={raceClass()} style={{ position: 'fixed', inset: 0, zIndex: 20 }}>
       <GameHost
         create={(el) => {
           const view = new GameView(el, level, settings.theme);
@@ -575,8 +597,8 @@ function TestPlay({ data, settings, fromHere, look, name, onClose }: {
           </div>
           <div className="hud-box"><div className="small muted">기록</div><span className="hud-time" ref={timeRef}>00:00.00</span></div>
           <div className="grow" />
-          <Btn size="sm" icon="refresh" onClick={() => { runRef.current?.reset(); setDone(null); }}>다시 (R)</Btn>
-          <Btn size="sm" icon="editor" onClick={finish}>에디터로 (Esc)</Btn>
+          <Btn size="sm" icon="refresh" onClick={() => { runRef.current?.reset(); setDone(null); }} aria-label="다시"><span className="lb">{touchShown() ? '다시' : '다시 (R)'}</span></Btn>
+          <Btn size="sm" icon="editor" onClick={finish} aria-label="에디터로"><span className="lb">{touchShown() ? '에디터로' : '에디터로 (Esc)'}</span></Btn>
         </div>
         <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Shift</span>러시 대시 <span className="kbd">Esc</span>에디터로</div>
         {done && (

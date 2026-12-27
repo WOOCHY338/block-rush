@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Btn, OfficialMark, fmtMs } from '../common.tsx';
 import { GameHost } from '../game/GameHost.tsx';
+import { raceClass } from '../../game/input.ts';
 import { KeyViewer } from '../game/KeyViewer.tsx';
 import { useApp, go, back, toast, errText } from '../../state/app.ts';
 import { settings } from '../../state/settings.ts';
@@ -67,10 +68,10 @@ export function ReplayScreen({ id, userId }: { id: string; userId: string }) {
   }, []);
 
   const rec = records.find((r) => r.userId === userId);
-  if (!map || !rec?.inputs) return <div className="race" />;
+  if (!map || !rec?.inputs) return <div className={raceClass()} />;
 
   return (
-    <div className="race">
+    <div className={raceClass() + ' replay'}>
       <GameHost
         create={(el) => {
           const level = new Level(map.data);
@@ -101,8 +102,8 @@ export function ReplayScreen({ id, userId }: { id: string; userId: string }) {
           {records.slice(0, REPLAY_RANKS).map((r, i) => r.inputs && (
             <Btn key={r.userId} size="sm" on={r.userId === userId} title={r.nickname} onClick={() => { if (r.userId !== userId) go({ name: 'replay', id, userId: r.userId }, { replace: true }); }}>{i + 1}위</Btn>
           ))}
-          <Btn size="sm" variant="primary" icon="bolt" onClick={() => go({ name: 'solo', id, ghost: userId }, { replace: true })}>고스트 대결</Btn>
-          <Btn size="sm" icon="close" onClick={() => back()}>나가기</Btn>
+          <Btn size="sm" variant="primary" icon="bolt" onClick={() => go({ name: 'solo', id, ghost: userId }, { replace: true })} aria-label="고스트 대결"><span className="lb">고스트 대결</span></Btn>
+          <Btn size="sm" icon="close" onClick={() => back()} aria-label="나가기"><span className="lb">나가기</span></Btn>
         </div>
         {keys && <div className="keyviews above"><KeyViewer bits={() => player.current?.runner.bits() ?? 0} /></div>}
         <div className="replay-bar">

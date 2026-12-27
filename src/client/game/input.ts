@@ -1,5 +1,6 @@
 // Keyboard + touch input, sampled once per simulation tick.
 import { IN_LEFT, IN_RIGHT, IN_JUMP, IN_DASH } from '../../shared/physics.ts';
+import { settings } from '../state/settings.ts';
 
 const LEFT = new Set(['ArrowLeft', 'KeyA']);
 const RIGHT = new Set(['ArrowRight', 'KeyD']);
@@ -10,6 +11,8 @@ const DASH = new Set(['ShiftLeft', 'ShiftRight', 'KeyX', 'KeyK']);
 export class Input {
   private keys = new Set<string>();
   touch = 0;
+  /** Set by the touch pads: forget the fingers that are down. */
+  onClearTouch: (() => void) | null = null;
   private onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
@@ -20,7 +23,10 @@ export class Input {
       else this.keys.delete(code);
     }
   };
-  private onBlur = () => { this.keys.clear(); this.touch = 0; };
+  private onBlur = () => { this.keys.clear(); this.clearTouch(); };
+
+  /** Lets go of every touch pad (pause, blur): a finger must be lifted and put down again. */
+  clearTouch() { this.touch = 0; this.onClearTouch?.(); }
 
   attach() {
     window.addEventListener('keydown', this.onKey);
@@ -50,3 +56,15 @@ export class Input {
 }
 
 export const isTouchDevice = () => typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0) && matchMedia('(pointer: coarse)').matches;
+
+/** On-screen pads are drawn. */
+export function touchShown(): boolean {
+  const mode = settings.get().touch;
+  return mode === 'on' || (mode === 'auto' && isTouchDevice());
+}
+
+/** Phone layout: compact HUD with buttons for everything that needs a key elsewhere. */
+export const phoneUI = () => touchShown() || isTouchDevice();
+
+/** Class names of a game screen. */
+export const raceClass = () => 'race' + (phoneUI() ? ' tc' : '') + (touchShown() ? ' pads' : '');

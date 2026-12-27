@@ -33,8 +33,8 @@ export function MapCard({ m, onClick }: { m: MapSummary; onClick: () => void }) 
         <div className="row" style={{ gap: 10 }}>
           <span className="stat" title="플레이"><Icon name="play" scale={1} />{fmtNum(m.plays)}</span>
           <span className="stat" title="좋아요"><Icon name={m.likedByMe ? 'heart' : 'heart_empty'} scale={1} />{fmtNum(m.likes)}</span>
-          <span className="stat" title="평균 완주"><Icon name="clock" scale={1} />{m.avgClearMs ? fmtMs(m.avgClearMs).slice(0, 5) : '-'}</span>
-          <span className="stat grow" style={{ justifyContent: 'flex-end' }}>{THEME_NAMES[m.theme]}</span>
+          <span className="stat c-time" title="평균 완주"><Icon name="clock" scale={1} />{m.avgClearMs ? fmtMs(m.avgClearMs).slice(0, 5) : '-'}</span>
+          <span className="stat grow c-theme" style={{ justifyContent: 'flex-end' }}>{THEME_NAMES[m.theme]}</span>
         </div>
       </div>
     </button>
@@ -82,11 +82,11 @@ export function MapBrowser() {
   return (
     <div className="screen">
       <TopBar title="유저맵" icon="maps" onBack={() => go({ name: 'menu' })} right={
-        <Btn variant="primary" size="sm" icon="plus" onClick={() => go({ name: 'editor', id: null })}>새 맵 만들기</Btn>
+        <Btn variant="primary" size="sm" icon="plus" onClick={() => go({ name: 'editor', id: null })} aria-label="새 맵 만들기"><span><span className="hide-sm">새 맵 </span>만들기</span></Btn>
       } />
       <div className="content">
         <div className="wrap col" style={{ gap: 14 }}>
-          <div className="row" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div className="row maps-tools">
             <div className="tabs" role="tablist">
               {TABS.map((t) => (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} className={'tab' + (tab === t.id ? ' on' : '')} onClick={() => { setTab(t.id); setPage(0); }}>{t.label}</button>
@@ -94,12 +94,12 @@ export function MapBrowser() {
             </div>
             <div className="spacer grow" />
             {tab !== 'mine' && tab !== 'creators' && (
-              <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); setQuery(q.trim()); setPage(0); }}>
+              <form className="row maps-search" onSubmit={(e) => { e.preventDefault(); setQuery(q.trim()); setPage(0); }}>
                 <select className="input" value={diff} onChange={(e) => { setDiff(Number(e.target.value)); setPage(0); }} aria-label="난이도">
                   <option value={0}>모든 난이도</option>
                   {[1, 2, 3, 4, 5].map((d) => <option key={d} value={d}>{DIFFICULTY_NAMES[d]}</option>)}
                 </select>
-                <input className="input" style={{ width: 180 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="맵 이름, 제작자 검색" />
+                <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="맵 이름, 제작자 검색" />
                 <Btn icon="search" type="submit" aria-label="검색" />
               </form>
             )}
@@ -107,12 +107,12 @@ export function MapBrowser() {
 
           {tab === 'creators' ? (
             <div className="px">
-              <div className="list-head" style={{ gridTemplateColumns: '40px 1fr 80px 80px 80px' }}><span>순위</span><span>제작자</span><span>맵</span><span>좋아요</span><span>플레이</span></div>
+              <div className="list-head rank-row"><span>순위</span><span>제작자</span><span>맵</span><span>좋아요</span><span>플레이</span></div>
               {creators.length === 0 && <div className="empty">아직 공개된 유저 맵이 없어요. 첫 번째 제작자가 되어 보세요!</div>}
               {creators.map((c, i) => (
-                <div key={c.id} className="list-row" style={{ gridTemplateColumns: '40px 1fr 80px 80px 80px' }} onClick={() => go({ name: 'profile', userId: c.id })}>
+                <div key={c.id} className="list-row rank-row" onClick={() => go({ name: 'profile', userId: c.id })}>
                   <span className={i < 3 ? 'gold' : 'muted'} style={{ fontFamily: 'var(--f-big)' }}>{i + 1}</span>
-                  <span>{c.nickname}<OfficialMark id={c.id} /></span>
+                  <span className="who">{c.nickname}<OfficialMark id={c.id} /></span>
                   <span>{c.maps}</span>
                   <span className="row" style={{ gap: 4 }}><Icon name="heart" scale={1} />{c.likes}</span>
                   <span>{fmtNum(c.plays)}</span>

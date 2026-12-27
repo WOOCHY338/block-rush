@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Btn, Icon, fmtMs } from '../common.tsx';
-import { GameHost, touchShown } from '../game/GameHost.tsx';
+import { GameHost, tapProps, touchShown } from '../game/GameHost.tsx';
+import { phoneUI, raceClass } from '../../game/input.ts';
 import { StartDash } from '../game/StartDash.tsx';
 import { KeyViewer } from '../game/KeyViewer.tsx';
 import { settings } from '../../state/settings.ts';
@@ -57,6 +58,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
         const r = runRef.current;
         if (!r) return;
         r.paused = !r.paused;
+        if (r.paused) r.input.clearTouch();
         setPaused(r.paused);
         audio.play('open', { vol: 0.5 });
       } else if (e.code === 'KeyR' && !e.repeat) {
@@ -66,6 +68,15 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [result]);
+
+  const pause = () => {
+    const r = runRef.current;
+    if (!r || result) return;
+    r.paused = true;
+    r.input.clearTouch();
+    setPaused(true);
+    audio.play('open', { vol: 0.5 });
+  };
 
   const restart = () => {
     const r = runRef.current;
@@ -78,7 +89,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
     setResult(null);
   };
 
-  if (!map || !me) return <div className="race" />;
+  if (!map || !me) return <div className={raceClass()} />;
 
   const onFinish = async (res: { inputs: string; ticks: number; stats: RunStats; valid: boolean }) => {
     const ms = Math.round(res.ticks * (1000 / 60));
@@ -97,7 +108,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
   };
 
   return (
-    <div className="race">
+    <div className={raceClass()}>
       <GameHost
         create={(el) => {
           const level = new Level(map.data);
@@ -129,7 +140,7 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
               <span className="hud-time cyan" style={{ fontSize: 16 }}>{fmtMs(ghost.ms)}</span>
             </div>
           )}
-          <div className="hud-box">
+          <div className="hud-box hud-best">
             <div className="small muted">내 최고</div>
             <span className="hud-time" style={{ fontSize: 16 }}>{fmtMs(best)}</span>
           </div>
@@ -138,8 +149,9 @@ export function SoloScreen({ id, ghostId }: { id: string; ghostId?: string }) {
             <span className="hud-time" style={{ fontSize: 16 }} ref={deathRef}>0</span>
           </div>
           <div className="grow" />
-          <Btn size="sm" icon="refresh" onClick={restart}>다시 (R)</Btn>
-          <Btn size="sm" icon="close" onClick={() => back()}>나가기</Btn>
+          <Btn size="sm" icon="refresh" {...tapProps(restart)} aria-label="다시"><span className="lb">{touchShown() ? '다시' : '다시 (R)'}</span></Btn>
+          {phoneUI() && <Btn size="sm" className="pause" {...tapProps(pause)} aria-label="일시정지"><i /><span className="lb">일시정지</span></Btn>}
+          <Btn size="sm" icon="close" {...tapProps(() => back())} aria-label="나가기"><span className="lb">나가기</span></Btn>
         </div>
         <StartDash get={() => ({ charge: runRef.current?.start ?? null, left: runRef.current?.countdownLeft ?? 0 })} />
         <div className="hud-bottom small"><span className="kbd">A</span><span className="kbd">D</span>이동 <span className="kbd">Space</span>점프 <span className="kbd">Shift</span>러시 대시 <span className="kbd">Esc</span>일시정지</div>

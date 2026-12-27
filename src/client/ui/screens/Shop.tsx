@@ -1,6 +1,6 @@
 // Shop: try items on a live preview, buy with coins, equip what you own.
 import { useMemo, useState } from 'react';
-import { Btn, Icon, Modal, TopBar } from '../common.tsx';
+import { Btn, Icon, Modal, TopBar, useCompact } from '../common.tsx';
 import { LookPreview } from '../game/LookPreview.tsx';
 import { useApp, go, toast, errText, setMe } from '../../state/app.ts';
 import { ITEMS, getItem, type Item, type Look, type Slot } from '../../../shared/cosmetics.ts';
@@ -22,6 +22,7 @@ const LOOK_SLOTS: Slot[] = ['color', 'hat', 'face', 'trail'];
 export function Shop() {
   const me = useApp((s) => s.me);
   const backend = useApp((s) => s.backend);
+  const compact = useCompact();
   const [tab, setTab] = useState(() => sessionStorage.getItem('br.shopTab') ?? 'color');
   const [sel, setSel] = useState<string | null>(null);
   const [onlyOwned, setOnlyOwned] = useState(false);
@@ -81,20 +82,30 @@ export function Shop() {
 
   const trialDiff = Object.entries(trial).filter(([k, v]) => look[k as keyof Look] !== v);
 
+  const tips = (cls: string) => (
+    <div className={'px sunk col small muted ' + cls} style={{ padding: 12, gap: 6 }}>
+      <span>코인은 이렇게 모아요</span>
+      <span>· 매일 출석 체크 (연속 출석 보너스)</span>
+      <span>· 일일 미션 3개 + 전부 달성 보너스</span>
+      <span>· 공방 레이스 (1등 60 · 2등 40 · 3등 30)</span>
+      <span>· 유저맵 혼자 완주 (하루 첫 완주 15)</span>
+    </div>
+  );
+
   return (
     <div className="screen">
-      <TopBar title="상점" icon="shop" right={<Btn size="sm" icon="room" onClick={() => go({ name: 'myroom' })}>마이룸</Btn>} />
+      <TopBar title="상점" icon="shop" right={<Btn size="sm" icon="room" onClick={() => go({ name: 'myroom' })} aria-label="마이룸"><span className="hide-sm">마이룸</span></Btn>} />
       <div className="shop">
         <div className="px col preview" style={{ alignItems: 'stretch' }}>
-          <LookPreview look={preview} height={190} />
+          <LookPreview look={preview} height={compact ? 112 : 190} />
           {trialDiff.length > 0 ? (
-            <div className="row small" style={{ justifyContent: 'space-between' }}>
+            <div className="row small shop-hint" style={{ justifyContent: 'space-between' }}>
               <span className="gold">미리보기 중</span>
               <Btn size="sm" variant="ghost" icon="undo" onClick={() => setTrial({})}>원래대로</Btn>
             </div>
-          ) : <div className="small muted">아이템을 누르면 바로 입어볼 수 있어요.</div>}
+          ) : <div className="small muted shop-hint">아이템을 누르면 바로 입어볼 수 있어요.</div>}
           {item ? (
-            <div className="px sunk col" style={{ padding: 12, gap: 8 }}>
+            <div className="px sunk col shop-item">
               <div className="row">
                 <img src={itemIconURL(item.id, 2)} width={48} height={48} alt="" />
                 <div className="col grow" style={{ gap: 2 }}>
@@ -115,29 +126,23 @@ export function Shop() {
               />
             </div>
           ) : (
-            <div className="px sunk col small muted" style={{ padding: 12, gap: 6 }}>
-              <span>코인은 이렇게 모아요</span>
-              <span>· 매일 출석 체크 (연속 출석 보너스)</span>
-              <span>· 일일 미션 3개 + 전부 달성 보너스</span>
-              <span>· 공방 레이스 (1등 60 · 2등 40 · 3등 30)</span>
-              <span>· 유저맵 혼자 완주 (하루 첫 완주 15)</span>
-            </div>
+            tips('tips-top')
           )}
         </div>
 
-        <div className="col" style={{ minHeight: 0 }}>
-          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-            <div className="tabs" style={{ flexWrap: 'wrap' }}>
+        <div className="col shop-main">
+          <div className="row shop-tools">
+            <div className="tabs">
               {SHOP_TABS.map((x) => (
                 <button key={x.id} className={'tab' + (tab === x.id ? ' on' : '')} onClick={() => { setTab(x.id); sessionStorage.setItem('br.shopTab', x.id); setSel(null); audio.play('click', { vol: 0.5 }); }}>{x.name}</button>
               ))}
             </div>
             <div className="grow" />
-            <label className="row small" style={{ gap: 6, cursor: 'pointer' }}>
+            <label className="row small only-owned" style={{ gap: 6, cursor: 'pointer' }}>
               <input type="checkbox" checked={onlyOwned} onChange={(e) => setOnlyOwned(e.target.checked)} /> 보유한 것만
             </label>
           </div>
-          <div style={{ overflow: 'auto', minHeight: 0, flex: 1, padding: 2 }}>
+          <div className="shop-list">
             {items.length === 0 && <div className="muted" style={{ padding: 30, textAlign: 'center' }}>아직 이 종류의 아이템이 없어요.</div>}
             <div className="item-grid">
               {items.map((it) => {
@@ -155,6 +160,7 @@ export function Shop() {
                 );
               })}
             </div>
+            {tips('tips-end')}
           </div>
         </div>
       </div>
@@ -167,7 +173,7 @@ export function Shop() {
             <div className="col" style={{ gap: 4 }}>
               <b>{confirm.name}</b>
               <span className="small muted">보유 코인 {me.profile.coins.toLocaleString()} → {(me.profile.coins - confirm.price).toLocaleString()}</span>
-              {me.profile.coins < confirm.price && <span className="small" style={{ color: 'var(--danger)' }}>코인이 {confirm.price - me.profile.coins} 부족해요.</span>}
+              {me.profile.coins < confirm.price && <span className="small" style={{ color: 'var(--bad)' }}>코인이 {confirm.price - me.profile.coins} 부족해요.</span>}
             </div>
           </div>
         </Modal>

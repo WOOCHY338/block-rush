@@ -1,5 +1,5 @@
 // Shared UI building blocks.
-import { useEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ButtonHTMLAttributes } from 'react';
 import { iconURL, type UiIcon } from '../game/art/icons.ts';
 import { portraitURL, renderPortrait, type CharAnim, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS } from '../game/art/character.ts';
 import type { Look } from '../../shared/cosmetics.ts';
@@ -12,6 +12,18 @@ import { thumbURL } from '../game/thumb.ts';
 import type { MapSummary } from '../../shared/protocol.ts';
 import { levelFromXp } from '../../shared/cosmetics.ts';
 import { isOfficialAccount } from '../../shared/official.ts';
+
+export function useMedia(query: string): boolean {
+  const sub = useCallback((f: () => void) => {
+    const m = matchMedia(query);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, [query]);
+  return useSyncExternalStore(sub, () => matchMedia(query).matches);
+}
+
+/** Phone-sized layout (same condition as mobile-screens.css). */
+export const useCompact = () => useMedia('(max-width: 980px), (max-height: 500px) and (pointer: coarse)');
 
 export function Icon({ name, scale = 2, tint, className }: { name: UiIcon; scale?: number; tint?: string; className?: string }) {
   return <img className={className} src={iconURL(name, scale, tint)} width={16 * scale} height={16 * scale} alt="" draggable={false} />;
@@ -203,7 +215,7 @@ export function TopBar({ title, icon, right, onBack }: { title: ReactNode; icon?
   return (
     <div className="topbar">
       <Btn variant="ghost" icon="back" onClick={onBack ?? back} aria-label="뒤로" sfx="click" />
-      <div className="title">{icon && <Icon name={icon} />}{title}</div>
+      <div className="title">{icon && <Icon name={icon} />}<span className="ttl">{title}</span></div>
       <div className="spacer" />
       {right}
       {me && (

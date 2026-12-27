@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { TopBar, Btn, Check, Icon } from '../common.tsx';
 import { useApp, toast, errText, setMe, getState } from '../../state/app.ts';
 import { settings } from '../../state/settings.ts';
+import { isTouchDevice } from '../../game/input.ts';
 import { audio } from '../../game/audio/audio.ts';
 import { NICK_MAX } from '../../../shared/profile.ts';
 
@@ -27,7 +28,7 @@ export function SettingsScreen() {
     <div className="screen">
       <TopBar title="설정" icon="settings" />
       <div className="content">
-        <div className="wrap" style={{ maxWidth: 720, display: 'grid', gap: 16 }}>
+        <div className="wrap settings">
           {me && (
             <div className="px" style={{ padding: 14 }}>
               <div className="sec-title"><Icon name="profile" />계정</div>
@@ -47,7 +48,7 @@ export function SettingsScreen() {
           )}
           <div className="px" style={{ padding: 14 }}>
             <div className="sec-title"><Icon name="sound" />사운드</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
+            <div className="set-sound">
               <Slider label="전체" value={vol.master} onChange={(v) => setV({ master: v })} />
               <Slider label="효과음" value={vol.sfx} onChange={(v) => { setV({ sfx: v }); audio.play('jump'); }} />
               <Slider label="배경음악" value={vol.music} onChange={(v) => setV({ music: v })} />
@@ -67,7 +68,7 @@ export function SettingsScreen() {
             </div>
           </div>
           <div className="px flat p2 small muted" style={{ padding: 12 }}>
-            조작: <span className="kbd">A</span><span className="kbd">D</span> 또는 <span className="kbd">←</span><span className="kbd">→</span> 이동 · <span className="kbd">Space</span><span className="kbd">W</span><span className="kbd">↑</span> 점프 (길게 누르면 높이) · 혼자 달리기에서 <span className="kbd">R</span> 재시작, <span className="kbd">Esc</span> 일시정지
+            {isTouchDevice() ? <>조작: 왼쪽 화살표 버튼으로 이동 · 오른쪽 버튼으로 점프 (길게 누르면 높이). 출발할 때는 네모가 겹치는 순간 화면을 톡 누르세요.</> : <>조작: <span className="kbd">A</span><span className="kbd">D</span> 또는 <span className="kbd">←</span><span className="kbd">→</span> 이동 · <span className="kbd">Space</span><span className="kbd">W</span><span className="kbd">↑</span> 점프 (길게 누르면 높이) · 혼자 달리기에서 <span className="kbd">R</span> 재시작, <span className="kbd">Esc</span> 일시정지</>}
           </div>
         </div>
       </div>

@@ -36,6 +36,12 @@ export class EditorCore {
   private redo: Snap[] = [];
   private drag: null | { kind: 'paint' | 'erase' | 'rect' | 'select' | 'pan' | 'mover'; sx: number; sy: number; tx0: number; ty0: number; camX: number; camY: number; erase?: boolean; moverStart?: Mover; lx?: number; ly?: number } = null;
   private spaceDown = false;
+  /** The last pointer was a finger: no hover ghost, and the last touched cell stays the paste target. */
+  private finger = false;
+  private touches = new Map<number, { x: number; y: number }>();
+  /** Two fingers: pan and zoom, keeping the world point between them under them. */
+  private pinch: { dist: number; zoom: number; wx: number; wy: number } | null = null;
+  private stroke: { at: number; version: number; undo: Snap[]; redo: Snap[]; sel: EditorCore['sel']; selMover: number } | null = null;
   private ev: EditorEvents;
   private el: HTMLElement;
   private time = 0;
@@ -337,7 +343,7 @@ export class EditorCore {
     }
     // hover ghost
     const h = this.hover;
-    if (h && !this.drag && h.tx >= 0 && h.ty >= 0 && h.tx < this.w && h.ty < this.h) {
+    if (h && !this.finger && !this.drag && h.tx >= 0 && h.ty >= 0 && h.tx < this.w && h.ty < this.h) {
       const x = h.tx * TILE - cx, y = h.ty * TILE - cy;
       if (this.tool === 'brush' || this.tool === 'rect') {
         const spr = getTileSprite(this.theme, this.tile, 0, 0);
@@ -371,9 +377,52 @@ export class EditorCore {
     return -1;
   }
 
+  private mid() {
+    const [a, b] = [...this.touches.values()];
+    return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
+
+  /** Second finger down: the first one was not drawing. Takes back what it just did. */
+  private startPinch() {
+    const s = this.stroke;
+    this.stroke = null;
+    this.rectPreview = null;
+    this.drag = null;
+    this.el.classList.remove('panning');
+    if (s && performance.now() - s.at < 350) {
+      if (this.version !== s.version) {
+        const before = this.undo[this.undo.length - 1];
+        if (before) this.restore(before);
+        this.version = s.version;
+      }
+      this.undo = s.undo; this.redo = s.redo; this.sel = s.sel; this.selMover = s.selMover;
+    }
+    const m = this.mid(), w = this.view.toWorld(m.cx, m.cy);
+    this.pinch = { dist: m.dist, zoom: this.zoom, wx: w.x, wy: w.y };
+    this.ev.ui();
+  }
+
+  private movePinch() {
+    const p = this.pinch!;
+    if (this.touches.size < 2) return;
+    const m = this.mid();
+    const want = Math.max(1, Math.min(5, p.zoom * (m.dist / p.dist)));
+    if (Math.abs(want - this.zoom) > 0.6) this.applyZoom(want, null);
+    const now = this.view.toWorld(m.cx, m.cy);
+    this.view.camX += p.wx - now.x;
+    this.view.camY += p.wy - now.y;
+  }
+
   private onDown = (e: PointerEvent) => {
     audio.unlock();
-    this.el.setPointerCapture(e.pointerId);
+    try { this.el.setPointerCapture(e.pointerId); } catch { /* already lifted */ }
+    this.finger = e.pointerType === 'touch';
+    if (this.finger) {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinch) return;
+      if (this.touches.size === 2) { this.startPinch(); return; }
+      this.stroke = { at: performance.now(), version: this.version, undo: this.undo.slice(), redo: this.redo, sel: this.sel, selMover: this.selMover };
+    }
     const c = this.cell(e);
     const base = { sx: e.clientX, sy: e.clientY, tx0: c.tx, ty0: c.ty, camX: this.view.camX, camY: this.view.camY };
     if (e.button === 1 || this.tool === 'hand' || this.spaceDown) {
@@ -422,6 +471,13 @@ export class EditorCore {
   };
 
   private onMove = (e: PointerEvent) => {
+    this.finger = e.pointerType === 'touch';
+    if (this.finger) {
+      const t = this.touches.get(e.pointerId);
+      if (!t) return;
+      t.x = e.clientX; t.y = e.clientY;
+      if (this.pinch) { this.movePinch(); return; }
+    }
     const c = this.cell(e);
     const prev = this.hover;
     this.hover = { tx: c.tx, ty: c.ty };
@@ -449,7 +505,13 @@ export class EditorCore {
     if (!prev || prev.tx !== c.tx || prev.ty !== c.ty) this.ev.ui();
   };
 
-  private onUp = () => {
+  private onUp = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      this.touches.delete(e.pointerId);
+      if (this.pinch) { if (!this.touches.size) this.pinch = null; return; } // the finger left over does not draw
+      const c = this.cell(e);
+      if (e.type === 'pointerup') this.hover = { tx: c.tx, ty: c.ty };
+    }
     const d = this.drag;
     this.drag = null;
     this.el.classList.remove('panning');
@@ -467,7 +529,7 @@ export class EditorCore {
     this.ev.ui();
   };
 
-  private onLeave = () => { this.hover = null; this.ev.ui(); };
+  private onLeave = (e: PointerEvent) => { if (e.pointerType === 'touch') return; this.hover = null; this.ev.ui(); };
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();

@@ -764,6 +764,9 @@ create table if not exists public.activity (
 create index if not exists activity_at_idx on public.activity (at desc);
 create index if not exists activity_user_idx on public.activity (user_id);
 create index if not exists visits_user_idx on public.visits (user_id);
+-- coarse device label such as 'phone/android' (see track): the latest one, and all of that day's
+alter table public.visits add column if not exists device text;
+alter table public.visits add column if not exists devices text[] not null default '{}';
 alter table public.visits enable row level security;     -- no policies: RPC only
 alter table public.activity enable row level security;
 revoke all on public.visits from anon, authenticated;
@@ -772,17 +775,23 @@ revoke all on public.activity from anon, authenticated;
 -- The client calls this about once a minute while the game is visible: the current screen plus
 -- what was started since the last call, as [[kind, ref], ...]. Unknown kinds are ignored.
 -- Screen 'away' = the tab was hidden or closed: the time until the next call is not play time.
-create or replace function public.track(p_screen text, p_ref text default null, p_events jsonb default '[]'::jsonb) returns void
+-- p_device: one of the labels below (src/client/state/device.ts), anything else is ignored. Older clients do not send it.
+drop function if exists public.track(text, text, jsonb);  -- the version without p_device: two of them would make calls ambiguous
+create or replace function public.track(p_screen text, p_ref text default null, p_events jsonb default '[]'::jsonb, p_device text default null) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); today date := public.br_today(); had int; fresh boolean;
+  dev text := case when p_device in ('phone/android', 'phone/iphone', 'phone/other', 'tablet/android', 'tablet/ipad', 'tablet/other',
+    'pc/windows', 'pc/mac', 'pc/chromeos', 'pc/linux', 'pc/other') then p_device end;
 begin
   if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
   if not exists (select 1 from public.profiles where id = uid) then return; end if;
-  insert into public.visits as v (day, user_id, screen, ref)
-    values (today, uid, left(coalesce(p_screen, 'menu'), 16), left(p_ref, 40))
+  insert into public.visits as v (day, user_id, screen, ref, device, devices)
+    values (today, uid, left(coalesce(p_screen, 'menu'), 16), left(p_ref, 40), dev, array_remove(array[dev], null))
     on conflict (day, user_id) do update set
       secs = v.secs + case when v.screen <> 'away' and now() - v.last_at < interval '150 seconds' then extract(epoch from now() - v.last_at)::int else 0 end,
-      last_at = now(), screen = excluded.screen, ref = excluded.ref
+      last_at = now(), screen = excluded.screen, ref = excluded.ref,
+      device = coalesce(excluded.device, v.device),
+      devices = case when excluded.device is null or excluded.device = any(v.devices) then v.devices else v.devices || excluded.device end
     returning v.events, (xmax = 0) into had, fresh;
   if fresh then                          -- first call of the day: drop what is too old to be shown
     delete from public.activity where at < now() - interval '14 days';
@@ -834,8 +843,13 @@ begin
                                                          and p.created_at < (d::date + 1)::timestamp at time zone 'Asia/Seoul')) order by d)
       from generate_series(today - 13, today, interval '1 day') d),
     'kinds', (select coalesce(jsonb_object_agg(kind, n), '{}') from (select kind, count(*) n from public.activity where at >= t0 group by kind) k),
+    'devices', (select jsonb_build_object(  -- players per kind; someone on two kinds is in both
+        'phone', count(*) filter (where array_to_string(devices, ' ') like '%phone/%'),
+        'tablet', count(*) filter (where array_to_string(devices, ' ') like '%tablet/%'),
+        'pc', count(*) filter (where array_to_string(devices, ' ') like '%pc/%'),
+        'known', count(*) filter (where devices <> '{}')) from public.visits where day = today),
     'users', (select coalesce(jsonb_agg(u order by u.last_at desc), '[]') from (
-      select p.id, p.nickname, p.level, p.look, p.created_at >= t0 as fresh, v.first_at, v.last_at, v.secs, v.screen, v.ref,
+      select p.id, p.nickname, p.level, p.look, p.created_at >= t0 as fresh, v.first_at, v.last_at, v.secs, v.screen, v.ref, v.device, v.devices,
              v.screen <> 'away' and v.last_at > now() - interval '150 seconds' as online,
              public.br_map_name(v.ref) as map_name,
              (select count(*) from public.activity a where a.user_id = p.id and a.at >= t0 and a.kind in ('solo', 'ghost')) as solo,
@@ -885,9 +899,9 @@ revoke execute on function public.send_heart(uuid) from public, anon;
 revoke execute on function public.toggle_like(uuid) from public, anon;
 revoke execute on function public.bump_plays(uuid, int) from public, anon;
 revoke execute on function public.submit_record(text, int, text) from public, anon;
-revoke execute on function public.track(text, text, jsonb) from public, anon;
+revoke execute on function public.track(text, text, jsonb, text) from public, anon;
 revoke execute on function public.dashboard() from public, anon;
-grant execute on function public.track(text, text, jsonb) to authenticated;
+grant execute on function public.track(text, text, jsonb, text) to authenticated;
 grant execute on function public.dashboard() to authenticated;
 grant execute on function public.my_profile() to authenticated;
 grant execute on function public.save_profile(jsonb, int) to authenticated;

@@ -15,6 +15,7 @@ import {
   sanitizeNickname,
 } from '../../shared/profile.ts';
 import { adminKey } from './admin.ts';
+import { myDevice } from '../state/device.ts';
 import { OFFICIAL_MAPS } from '../../shared/officialMaps.ts';
 import { decodeInputs, verifyRun, TICK_MS } from '../../shared/physics.ts';
 import type { ThemeId } from '../../shared/tiles.ts';
@@ -65,7 +66,9 @@ export interface Dashboard {
   avg_secs: number;
   days: { day: string; visitors: number; fresh: number }[];
   kinds: Record<string, number>;
-  users: { id: string; nickname: string; level: number; look: Look; fresh: boolean; first_at: string; last_at: string; secs: number; screen: string; ref: string | null; online: boolean; map_name: string | null; solo: number; race: number; clears: number; played: { ref: string; n: number; map_name: string | null }[] }[];
+  /** Today's players per device kind (someone on two kinds is in both); known = players whose device is known. Missing on an older database. */
+  devices?: { phone: number; tablet: number; pc: number; known: number };
+  users: { id: string; nickname: string; level: number; look: Look; fresh: boolean; first_at: string; last_at: string; secs: number; screen: string; ref: string | null; online: boolean; map_name: string | null; solo: number; race: number; clears: number; played: { ref: string; n: number; map_name: string | null }[]; /** latest device, and all of today's ('phone/android') */ device?: string | null; devices?: string[] }[];
   feed: { id: number; at: string; kind: string; ref: string | null; nickname: string; map_name: string | null }[];
   maps: { ref: string; n: number; map_name: string | null }[];
 }
@@ -555,6 +558,10 @@ export class SupabaseBackend implements Backend {
   private pendingPlays = new Map<string, number>();
   private playsTimer: ReturnType<typeof setTimeout> | null = null;
   private cache = new MapDataCache();
+  /** the database takes a device in track() (seen to work) */
+  private deviceOk = false;
+  /** an older database refused it: ask again after this time */
+  private deviceRetryAt = 0;
 
   private sb: SupabaseClient;
   private cfg: { url: string; anonKey: string };
@@ -1217,7 +1224,16 @@ export class SupabaseBackend implements Backend {
   async track(screen: string, ref: string | null, events: [string, string | null][]) {
     if (!this.profile) return;
     const body = { p_screen: screen, p_ref: ref, p_events: events };
-    if (screen === 'away') { this.beacon('track', body); return; }
+    const device = myDevice();
+    // a beacon's answer is never seen, so it only names the device once that is known to work
+    if (screen === 'away') { this.beacon('track', this.deviceOk && device ? { ...body, p_device: device } : body); return; }
+    if (device && Date.now() >= this.deviceRetryAt) {
+      const r = await this.sb.rpc('track', { ...body, p_device: device });
+      if (!r.error) { this.deviceOk = true; return; }
+      if (r.error.code !== 'PGRST202') throw new ApiError(r.error.message);
+      this.deviceOk = false; // database not upgraded yet: go on without the device
+      this.deviceRetryAt = Date.now() + 10 * 60_000;
+    }
     const r = await this.sb.rpc('track', body);
     if (r.error) throw new ApiError(r.error.message);
   }

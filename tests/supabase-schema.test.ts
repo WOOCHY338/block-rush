@@ -408,3 +408,91 @@ test('track + dashboard: counts visits and activity, readable only by the owner'
   await q(`insert into visits (day, user_id) values (br_today() - 1, $1)`, [B]);
   assert.equal((await dash()).online, 2);
 });
+
+// track() as it was before devices; the live database had this one
+const OLD_TRACK = `create or replace function public.track(p_screen text, p_ref text default null, p_events jsonb default '[]'::jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); today date := public.br_today(); had int; fresh boolean;
+begin
+  if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  if not exists (select 1 from public.profiles where id = uid) then return; end if;
+  insert into public.visits as v (day, user_id, screen, ref)
+    values (today, uid, left(coalesce(p_screen, 'menu'), 16), left(p_ref, 40))
+    on conflict (day, user_id) do update set
+      secs = v.secs + case when v.screen <> 'away' and now() - v.last_at < interval '150 seconds' then extract(epoch from now() - v.last_at)::int else 0 end,
+      last_at = now(), screen = excluded.screen, ref = excluded.ref
+    returning v.events, (xmax = 0) into had, fresh;
+  if fresh then                          -- first call of the day: drop what is too old to be shown
+    delete from public.activity where at < now() - interval '14 days';
+    delete from public.visits where day < today - 60;
+  end if;
+  if jsonb_typeof(p_events) = 'array' and had < 1000 then
+    insert into public.activity (user_id, kind, ref)
+      select uid, e->>0, left(e->>1, 40)
+      from jsonb_array_elements(p_events) with ordinality t(e, n)
+      where n <= 20 and jsonb_typeof(e) = 'array'
+        and e->>0 in ('solo', 'ghost', 'clear', 'race', 'room', 'edit', 'replay', 'tutorial')
+      order by n;
+    get diagnostics had = row_count;
+    if had > 0 then update public.visits set events = events + had where day = today and user_id = uid; end if;
+  end if;
+end $$;`;
+
+test('devices: upgrade keeps the data, old and new clients both work, only known labels are stored', async () => {
+  const OFFICIAL = '12ea0bf2-dd29-4860-bd20-2dac33067ac7';
+  type U = { id: string; device: string | null; devices: string[] };
+  type D = { days: { visitors: number }[]; devices: Record<string, number>; users: U[] };
+  const dash = async () => (await as(OFFICIAL, () => q<{ dashboard: D }>('select dashboard()')))[0].dashboard;
+  const oldCall = (uid: string | null, screen = 'menu') => as(uid, () => q(`select track(p_screen => $1, p_ref => null, p_events => '[]'::jsonb)`, [screen]));
+  const newCall = (uid: string | null, device: string | null) => as(uid, () => q(`select track(p_screen => 'menu', p_ref => null, p_events => '[]'::jsonb, p_device => $1)`, [device]));
+
+  // back to the old database, with rows
+  await db.exec(`drop function track(text, text, jsonb, text); alter table visits drop column device, drop column devices;
+    ${OLD_TRACK} revoke execute on function track(text, text, jsonb) from public, anon; grant execute on function track(text, text, jsonb) to authenticated;`);
+  await oldCall(A);
+  await fails(newCall(A, 'pc/windows'), /does not exist/);
+  const rows = () => q('select day, user_id, first_at, last_at, secs, events, screen, ref from visits order by day, user_id');
+  const before = await rows();
+  assert.ok(before.length >= 3);
+  await db.exec(SCHEMA);
+  await db.exec(SCHEMA);
+  assert.deepEqual(await rows(), before);
+  assert.equal((await q(`select 1 from pg_proc where proname = 'track'`)).length, 1);
+  assert.deepEqual((await dash()).devices, { phone: 0, tablet: 0, pc: 0, known: 0 });
+
+  // old call styles, unknown labels
+  await oldCall(A);
+  await as(A, () => q(`select track('menu')`));
+  const visitors = (await dash()).days[13].visitors;
+  for (const bad of [null, '', 'phone', 'phone/windows', 'Phone/Android', 'pc/windows ', 'Mozilla/5.0 (Windows NT 10.0)', 'x'.repeat(5000)]) await newCall(A, bad);
+  const user = async (id: string) => { const u = (await dash()).users.find((x) => x.id === id)!; return [u.device, u.devices]; };
+  assert.deepEqual(await user(A), [null, []]);
+
+  // two devices on one day: one row, both kept, the latest first in line; calls without a device change neither
+  await newCall(A, 'phone/android');
+  await newCall(A, 'pc/windows');
+  await newCall(A, 'pc/windows');
+  assert.deepEqual(await user(A), ['pc/windows', ['phone/android', 'pc/windows']]);
+  await newCall(A, 'phone/android');
+  await newCall(A, 'nonsense');
+  await oldCall(A, 'away');
+  assert.deepEqual(await user(A), ['phone/android', ['phone/android', 'pc/windows']]);
+  await newCall(B, 'phone/iphone');
+  await newCall(B, 'phone/android'); // two phones are one phone player
+  await q(`update visits set devices = '{tablet/ipad}' where day < br_today()`); // other days do not count
+  const d = await dash();
+  assert.deepEqual(d.devices, { phone: 2, tablet: 0, pc: 1, known: 2 });
+  assert.equal(d.days[13].visitors, visitors);
+
+  // every label the client can send is accepted
+  const { DEVICES } = await import('../src/client/state/device.ts');
+  await q(`delete from visits where user_id = $1`, [B]);
+  for (const x of DEVICES) await newCall(B, x);
+  assert.deepEqual(await user(B), [DEVICES.at(-1), [...DEVICES]]);
+
+  await fails(newCall(null, 'pc/windows'), /permission denied/);
+  await fails(oldCall(null), /permission denied/);
+  await fails(as(A, () => q('select device from visits')), /permission denied/);
+  await fails(as(A, () => q('select dashboard()')), /not_allowed/);
+  await fails(as(null, () => q('select dashboard()')), /permission denied/);
+});

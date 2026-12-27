@@ -13,6 +13,7 @@ import { getTileSprite, computeMask, getCheckpointSprite, getFinishSprite, getPa
 import { getCharFrame, CHAR_W, CHAR_H, CHAR_ANIM_FRAMES, CHAR_ANIM_FPS, type CharAnim } from './art/character.ts';
 import { audio } from './audio/audio.ts';
 import { settings } from '../state/settings.ts';
+import { phoneUI } from './input.ts';
 
 export interface Actor {
   id: string;
@@ -52,6 +53,8 @@ const CHUNK = 32; // tiles
 const FRAME_Y = 0.67;
 /** How far the camera may leave the map vertically to keep that framing (px). */
 const OVER_TOP = 10 * TILE, OVER_BOTTOM = 3 * TILE;
+/** Phone held upright: the racer sits higher, clear of the touch pads. */
+const FRAME_Y_TALL = 0.62;
 
 export class GameView {
   readonly canvas: HTMLCanvasElement;
@@ -67,6 +70,7 @@ export class GameView {
   camY = 0;
   /** Game framing (racer low on screen on every map). Off for small previews. */
   framing = true;
+  private tall = false; // phone held upright
   private portalCut = false; // went through a portal: jump to its height instead of panning
   private footY = 0; // last standing height of the followed racer
   private shakeT = 0;
@@ -147,6 +151,10 @@ export class GameView {
     // integer scale so that roughly 17–19 tiles are visible vertically
     const target = settings.get().zoom === 'far' ? 340 : 280;
     this.scale = this.fixedScale ?? Math.max(1, Math.round(H / target));
+    // a phone held upright: fit about 20 tiles across instead
+    const was = this.tall;
+    this.tall = this.framing && this.fixedScale === null && W < H && phoneUI();
+    if (this.tall) this.scale = Math.max(1, Math.min(this.scale, Math.round(W / (settings.get().zoom === 'far' ? 400 : 360))));
     this.vw = Math.ceil(W / this.scale);
     this.vh = Math.ceil(H / this.scale);
     this.buf.width = this.vw;
@@ -157,6 +165,7 @@ export class GameView {
     this.canvas.style.height = (this.vh * this.scale) / dpr + 'px';
     this.ctx.imageSmoothingEnabled = false;
     this.bctx.imageSmoothingEnabled = false;
+    if (was !== this.tall) this.snapCamera(); // the phone was turned
     this.onResize?.();
   }
 
@@ -422,12 +431,12 @@ export class GameView {
 
   clampCamera() {
     const maxX = Math.max(0, this.level.pxW - this.vw);
-    const maxY = Math.max(0, this.level.pxH + (this.framing ? OVER_BOTTOM : 8) - this.vh);
+    const maxY = Math.max(0, this.level.pxH + (this.tall ? Math.max(OVER_BOTTOM, this.vh * (1 - FRAME_Y_TALL)) : this.framing ? OVER_BOTTOM : 8) - this.vh);
     this.camX = Math.max(0, Math.min(maxX, this.camX));
     this.camY = Math.max(Math.min(this.framing ? -OVER_TOP : 0, this.level.pxH - this.vh), Math.min(maxY, this.camY));
   }
 
-  private frameY() { return this.framing ? FRAME_Y : 0.55; }
+  private frameY() { return this.tall ? FRAME_Y_TALL : this.framing ? FRAME_Y : 0.55; }
 
   /** The camera can look past the map's top and bottom: carry solid walls, ceilings and ground on. */
   private drawBeyond(ctx: CanvasRenderingContext2D, cx: number, cy: number) {

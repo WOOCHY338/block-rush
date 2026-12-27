@@ -44,8 +44,8 @@ export function MapDetail({ id }: { id: string }) {
     <div className="screen">
       <TopBar title={map.name} icon="maps" />
       <div className="content">
-        <div className="wrap" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16 }}>
-          <div className="col" style={{ gap: 14 }}>
+        <div className="wrap mapd">
+          <div className="col mapd-main">
             <div className="px" style={{ padding: 0 }}>
               <MapThumb map={map} className="thumb" />
             </div>
@@ -56,7 +56,7 @@ export function MapDetail({ id }: { id: string }) {
                 {map.status === 'draft' && <span className="badge-draft">임시저장</span>}
               </div>
               <div className="row small" style={{ gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
-                <a href="#" className="cyan" onClick={(e) => { e.preventDefault(); if (!map.official) go({ name: 'profile', userId: map.authorId }); }}>{map.authorName}<OfficialMark id={map.authorId} /></a>
+                <a href="#" className="cyan tap" onClick={(e) => { e.preventDefault(); if (!map.official) go({ name: 'profile', userId: map.authorId }); }}>{map.authorName}<OfficialMark id={map.authorId} /></a>
                 <span className="row" style={{ gap: 4 }}><Diff d={map.difficulty} />{DIFFICULTY_NAMES[map.difficulty]}</span>
                 <span className="muted">{THEME_NAMES[map.theme]}</span>
                 <span className="muted row" style={{ gap: 4 }}><Icon name="music" scale={1} />{BGM_NAMES[map.bgm]}</span>
@@ -67,7 +67,7 @@ export function MapDetail({ id }: { id: string }) {
               <p className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap', minHeight: 20 }}>{map.description || '설명이 없어요.'}</p>
               {!map.isPublic && map.status === 'published' && <div className="small dim" style={{ marginTop: 6 }}>비공개 맵: 목록에는 보이지 않지만 링크나 공방으로 플레이할 수 있어요.</div>}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+            <div className="mapd-stats">
               {[
                 ['play', '플레이', map.plays.toLocaleString()],
                 ['heart', '좋아요', map.likes.toLocaleString()],
@@ -81,14 +81,14 @@ export function MapDetail({ id }: { id: string }) {
               ))}
             </div>
           </div>
-          <div className="col" style={{ gap: 12 }}>
+          <div className="col mapd-side">
             <Btn variant="primary" size="lg" icon="play" block onClick={() => go({ name: 'solo', id: map.id })}>혼자 달리기</Btn>
             <Btn size="lg" icon="users" block disabled={!net.available() || busy} onClick={makeRoom}>이 맵으로 방 만들기</Btn>
             <div className="row">
               <Btn className="grow" icon={map.likedByMe ? 'heart' : 'heart_empty'} disabled={map.status !== 'published' || !map.isPublic || (map.official && backend?.mode === 'online')} onClick={like} sfx={null}>{map.likedByMe ? '좋아요 취소' : '좋아요'}</Btn>
               {mine && <Btn className="grow" icon="editor" onClick={() => go({ name: 'editor', id: map.id })}>수정</Btn>}
             </div>
-            <div className="px" style={{ padding: 0 }}>
+            <div className="px mapd-records" style={{ padding: 0 }}>
               <div className="modal-head" style={{ fontSize: 13 }}><Icon name="trophy" />명예의 전당<span className="small dim" style={{ marginLeft: "auto", fontSize: 10 }}>리플레이 검증됨</span></div>
               {records.length === 0 && <div className="empty small">아직 완주 기록이 없어요.<br />첫 완주자가 되어 보세요!</div>}
               {records.map((r, i) => (

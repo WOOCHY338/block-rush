@@ -1,6 +1,6 @@
 // Profile: character customization (own), level / stats, room preview, published maps.
 import { useEffect, useState } from 'react';
-import { Btn, Icon, TopBar, Modal, fmtDate, OfficialMark } from '../common.tsx';
+import { Btn, Icon, TopBar, Modal, fmtDate, OfficialMark, useCompact } from '../common.tsx';
 import { boot } from '../../boot.ts';
 import type { Backend } from '../../net/backend.ts';
 import { LookPreview } from '../game/LookPreview.tsx';
@@ -25,6 +25,7 @@ export function Profile({ userId }: { userId?: string }) {
   const own = !userId || userId === me?.profile.id;
   const [user, setUser] = useState<PublicProfile | null>(null);
   const [maps, setMaps] = useState<MapSummary[] | null>(null);
+  const compact = useCompact();
   const [slot, setSlot] = useState<keyof Look>('color');
   const [busy, setBusy] = useState(false);
   const [roomURL, setRoomURL] = useState<string | null>(null);
@@ -68,7 +69,7 @@ export function Profile({ userId }: { userId?: string }) {
       <div className="content" style={{ overflow: 'auto' }}>
         <div className="wrap profile">
           <div className="px col" style={{ padding: 14, gap: 12 }}>
-            <LookPreview look={p.look} height={170} />
+            <LookPreview look={p.look} height={compact ? 120 : 170} />
             <div className="row" style={{ alignItems: 'flex-end' }}>
               <div className="col grow" style={{ gap: 2 }}>
                 <span className="small muted">Lv.{p.level}</span>
@@ -92,7 +93,7 @@ export function Profile({ userId }: { userId?: string }) {
               <Stat label="출시한 맵" value={maps?.length ?? s.mapsPublished} />
             </div>
             {own && (
-              <div className="row small muted" style={{ gap: 12 }}>
+              <div className="row small muted prof-line">
                 <span><Icon name="calendar" scale={1} /> 출석 {me.profile.attendance.total}일 (연속 {me.attendance.streak}일)</span>
                 <span><Icon name="bolt" scale={1} /> 점프 {s.jumps.toLocaleString()}</span>
               </div>
@@ -129,8 +130,8 @@ export function Profile({ userId }: { userId?: string }) {
               </div>
             )}
 
-            <div className="px row" style={{ padding: 12, alignItems: 'stretch', gap: 14 }}>
-              {roomURL && <img src={roomURL} alt="" style={{ width: 224, height: 128, imageRendering: 'pixelated', flexShrink: 0, boxShadow: '0 0 0 2px var(--line)' }} />}
+            <div className="px row prof-room">
+              {roomURL && <img src={roomURL} alt="" />}
               <div className="col grow" style={{ gap: 6, justifyContent: 'center' }}>
                 <h3 style={{ margin: 0 }}>{own ? '마이룸' : `${p.nickname}의 방`}</h3>
                 <span className="small muted"><Icon name="heart" tint="#ff6475" scale={1} /> 하트 {p.roomHearts} · 가구 {p.room.items.length}개</span>

@@ -1,9 +1,8 @@
 // Playable tutorial: a short course with one instruction at a time. Opens by itself for new accounts.
 import { useEffect, useRef, useState } from 'react';
 import { Btn } from '../common.tsx';
-import { GameHost } from '../game/GameHost.tsx';
+import { GameHost, tapProps } from '../game/GameHost.tsx';
 import { useApp, go } from '../../state/app.ts';
-import { settings } from '../../state/settings.ts';
 import { Level } from '../../../shared/map.ts';
 import { TILE } from '../../../shared/tiles.ts';
 import { draftContext, EV_DIE, EV_DRAFT } from '../../../shared/physics.ts';
@@ -11,7 +10,7 @@ import { tutorialMap, tutorialStepAt, coachStep, TUTORIAL_STEPS, TUTORIAL_DASHES
 import { defaultLook } from '../../../shared/cosmetics.ts';
 import { GameView, type Actor } from '../../game/view.ts';
 import { LocalRun } from '../../game/local.ts';
-import { isTouchDevice } from '../../game/input.ts';
+import { raceClass, touchShown } from '../../game/input.ts';
 import { audio } from '../../game/audio/audio.ts';
 import { net } from '../../net/socket.ts';
 
@@ -25,8 +24,8 @@ function markDone() {
 
 const KEYS: Record<TutorialKey, { caps: string[]; touch: string; label: string }> = {
   move: { caps: ['D', '→'], touch: '왼쪽 아래 화살표', label: '달리기' },
-  jump: { caps: ['Space'], touch: '큰 번개 버튼', label: '점프' },
-  dash: { caps: ['Shift'], touch: '작은 대시 버튼', label: '대시' },
+  jump: { caps: ['Space'], touch: '점프 버튼', label: '점프' },
+  dash: { caps: ['Shift'], touch: '대시 버튼', label: '대시' },
 };
 
 export function TutorialScreen() {
@@ -38,7 +37,7 @@ export function TutorialScreen() {
   const [hint, setHint] = useState(false);
   const [boosts, setBoosts] = useState(0);
   const [done, setDone] = useState(false);
-  const [touch] = useState(() => settings.get().touch === 'on' || (settings.get().touch === 'auto' && isTouchDevice()));
+  const [touch] = useState(touchShown);
 
   useEffect(() => {
     audio.music('breeze');
@@ -67,12 +66,12 @@ export function TutorialScreen() {
     return () => window.removeEventListener('keydown', k);
   }, []);
 
-  if (!me) return <div className="race" />;
+  if (!me) return <div className={raceClass()} />;
   const leave = () => { markDone(); go({ name: 'menu' }); };
   const st = TUTORIAL_STEPS[step];
 
   return (
-    <div className="race">
+    <div className={raceClass() + ' tutorial'}>
       <GameHost
         create={(el) => {
           const level = new Level(tutorialMap());
@@ -111,8 +110,8 @@ export function TutorialScreen() {
       <div className="hud">
         <div className="hud-top">
           <div className="grow" />
-          <Btn size="sm" icon="refresh" onClick={restart}>{touch ? '처음부터' : '처음부터 (R)'}</Btn>
-          {!done && <Btn size="sm" icon="close" onClick={leave}>건너뛰기</Btn>}
+          <Btn size="sm" icon="refresh" {...tapProps(restart)} aria-label="처음부터"><span className="lb">{touch ? '처음부터' : '처음부터 (R)'}</span></Btn>
+          {!done && <Btn size="sm" icon="close" {...tapProps(leave)}>건너뛰기</Btn>}
         </div>
         {!done && (
           <div className="tut" key={step} role="status">

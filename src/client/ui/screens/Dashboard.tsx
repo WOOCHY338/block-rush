@@ -1,7 +1,8 @@
 // Owner's dashboard: who came today, who is here now and what they are doing.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { TopBar, Btn, Avatar, OfficialMark, useInterval } from '../common.tsx';
 import { useApp, go, errText } from '../../state/app.ts';
+import { deviceText } from '../../state/device.ts';
 import type { Dashboard } from '../../net/backend.ts';
 import { OFFICIAL_MAPS } from '../../../shared/officialMaps.ts';
 
@@ -29,7 +30,7 @@ function Days({ d }: { d: Dashboard }) {
   const text = (x: Dashboard['days'][number]) => `${md(x.day)} · ${known(x.day) ? `방문 ${x.visitors}명` : '방문 기록 없음'} · 가입 ${x.fresh}명`;
   return (
     <div className="px dash-box">
-      <div className="row"><h2 className="grow">최근 14일 방문자</h2><span className="small muted">{text(d.days[hot ?? d.days.length - 1])}</span></div>
+      <div className="row dash-head"><h2 className="grow">최근 14일 방문자</h2><span className="small muted">{text(d.days[hot ?? d.days.length - 1])}</span></div>
       <div className="dash-days" onMouseLeave={() => setHot(null)}>
         {d.days.map((x, i) => (
           <button key={x.day} aria-label={text(x)} className={hot === i ? 'hot' : ''} onMouseEnter={() => setHot(i)} onFocus={() => setHot(i)} onBlur={() => setHot(null)} onClick={() => setHot(i)}>
@@ -42,6 +43,39 @@ function Days({ d }: { d: Dashboard }) {
     </div>
   );
 }
+
+/** Today's players per kind of device (nothing while the server does not send it). */
+function Devices({ d, visitors }: { d: Dashboard['devices']; visitors: number }) {
+  if (!d) return null;
+  const both = d.phone + d.tablet + d.pc > d.known;
+  return (
+    <div className="px dash-box dash-dev">
+      <h2>오늘 접속 기기</h2>
+      {d.known === 0 ? <span className="muted small">아직 기록이 없어요.</span> : (
+        <>
+          <span>휴대폰 <b>{d.phone}명</b></span>
+          <span>태블릿 <b>{d.tablet}명</b></span>
+          <span>PC <b>{d.pc}명</b></span>
+          {(d.known < visitors || both) && <span className="small dim note">{[d.known < visitors && `방문자 ${visitors}명 중 ${d.known}명 확인`, both && '여러 기기는 각각 세요'].filter(Boolean).join(' · ')}</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
+const SHORT = 10; // rows a phone shows before "더 보기" (styles.css), so the page has no scroll box inside it
+function List({ n, children }: { n: number; children: ReactNode }) {
+  const [all, setAll] = useState(false);
+  return (
+    <>
+      <div className={'dash-list' + (all ? '' : ' short')}>{children}</div>
+      {n > SHORT && <Btn className="dash-more" onClick={() => setAll(!all)}>{all ? '접기' : `${n - SHORT}개 더 보기`}</Btn>}
+    </>
+  );
+}
+
+/** Latest device first, then the others used today. */
+const devicesOf = (u: Dashboard['users'][number]) => [...new Set([u.device, ...(u.devices ?? [])])].map(deviceText).filter(Boolean).join(', ');
 
 export function DashboardScreen() {
   const backend = useApp((s) => s.backend);
@@ -58,7 +92,7 @@ export function DashboardScreen() {
   const k = d?.kinds ?? {};
   return (
     <div className="screen">
-      <TopBar title="대시보드" icon="eye" right={<Btn variant="ghost" icon="refresh" onClick={() => void load()} aria-label="새로고침"><span className="hide-sm">새로고침</span></Btn>} />
+      <TopBar title="대시보드" icon="eye" right={<Btn variant="ghost" icon="refresh" className="dash-refresh" onClick={() => void load()} aria-label="새로고침"><span className="hide-sm">새로고침</span></Btn>} />
       <div className="content">
         <div className="wrap col">
           {err && <div className="px dash-box red">{err}</div>}
@@ -72,24 +106,25 @@ export function DashboardScreen() {
                 <Tile label="평균 체류 시간" value={mins(d.avg_secs)} sub="오늘, 한 명당" />
                 <Tile label="오늘 플레이" value={`${((k.solo ?? 0) + (k.ghost ?? 0) + (k.race ?? 0)).toLocaleString()}번`} sub={`혼자 ${(k.solo ?? 0) + (k.ghost ?? 0)} · 레이스 ${k.race ?? 0}`} />
               </div>
+              <Devices d={d.devices} visitors={today.visitors} />
               <Days d={d} />
               <div className="dash-cols">
                 <div className="px dash-box">
                   <h2>오늘 온 유저{d.users.length < today.visitors && <span className="small muted"> 최근 {d.users.length}명만 표시</span>}</h2>
                   {!d.users.length && <div className="muted small">아직 아무도 안 왔어요.</div>}
-                  <div className="dash-list">
+                  <List n={d.users.length}>
                     {d.users.map((u) => (
                       <button key={u.id} className="dash-user" onClick={() => go({ name: 'profile', userId: u.id })}>
                         <Avatar look={u.look} scale={1} />
                         <span className="col grow" style={{ gap: 0 }}>
                           <span className="ell">{u.nickname}<OfficialMark id={u.id} /> <span className="small dim">Lv.{u.level}</span>{u.fresh && <span className="small green"> 신규</span>}</span>
-                          <span className="small muted ell">{u.online ? <><span className="dot" /> {SCREEN[u.screen] ?? u.screen}{u.ref ? ` · ${mapName(u.ref, u.map_name)}` : ''}</> : `${hm(u.last_at)}에 나감`}</span>
+                          <span className="small muted dash-now"><span className="ell">{u.online ? <><span className="dot" /> {SCREEN[u.screen] ?? u.screen}{u.ref ? ` · ${mapName(u.ref, u.map_name)}` : ''}</> : `${hm(u.last_at)}에 나감`}</span>{devicesOf(u) && <span className="dash-device">{devicesOf(u)}</span>}</span>
                           {u.played.length > 0 && <span className="small cyan">{u.played.map((m) => mapName(m.ref, m.map_name) + (m.n > 1 ? ` ×${m.n}` : '')).join(', ')}</span>}
                         </span>
-                        <span className="small muted dash-num">{hm(u.first_at)} 접속 · {mins(u.secs)}<br />혼자 {u.solo} · 레이스 {u.race} · 완주 {u.clears}</span>
+                        <span className="small muted dash-num"><span>{hm(u.first_at)} 접속 · {mins(u.secs)}</span><span>혼자 {u.solo} · 레이스 {u.race} · 완주 {u.clears}</span></span>
                       </button>
                     ))}
-                  </div>
+                  </List>
                 </div>
                 <div className="col">
                   <div className="px dash-box">
@@ -100,9 +135,9 @@ export function DashboardScreen() {
                   <div className="px dash-box">
                     <h2>방금 한 일</h2>
                     {!d.feed.length && <div className="muted small">아직 활동 기록이 없어요.</div>}
-                    <div className="dash-list">
+                    <List n={d.feed.length}>
                       {d.feed.map((f) => <div key={f.id} className="row small"><span className="dim">{new Date(f.at).toDateString() === new Date(d.now).toDateString() ? hm(f.at) : new Date(f.at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric', timeZone: 'Asia/Seoul' })}</span><span className="grow ell">{f.nickname} <span className={f.kind === 'clear' ? 'green' : 'muted'}>{KIND[f.kind] ?? f.kind}{f.ref ? ` · ${mapName(f.ref, f.map_name)}` : ''}</span></span></div>)}
-                    </div>
+                    </List>
                   </div>
                 </div>
               </div>

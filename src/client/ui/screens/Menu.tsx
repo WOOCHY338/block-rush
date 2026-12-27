@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Btn, Icon, Logo, Avatar, OfficialMark } from '../common.tsx';
+import { Btn, Icon, Logo, Avatar, OfficialMark, useCompact } from '../common.tsx';
 import { useApp, go, setState } from '../../state/app.ts';
 import { levelFromXp, type Look } from '../../../shared/cosmetics.ts';
 import { getTileSprite } from '../../game/art/world.ts';
@@ -51,7 +51,7 @@ function Stage({ look }: { look: Look }) {
     loop();
     return () => { cancelAnimationFrame(raf); c.removeEventListener('pointerdown', onClick); };
   }, [look.color, look.hat, look.face]);
-  return <canvas ref={ref} style={{ width: 160 * 3, height: 64 * 3, maxWidth: '100%', cursor: 'pointer' }} title="클릭하면 점프!" />;
+  return <canvas ref={ref} className="stage-canvas" title="클릭하면 점프!" />;
 }
 
 function MenuButton({ icon, title, desc, onClick, main, disabled, tag, badge }: { icon: UiIcon; title: string; desc: string; onClick: () => void; main?: boolean; disabled?: boolean; tag?: string; badge?: boolean }) {
@@ -76,21 +76,23 @@ export function Menu() {
   const backend = useApp((s) => s.backend);
   const conn = useApp((s) => s.conn);
   const note = useApp((s) => s.serverNote);
+  const compact = useCompact();
   if (!me) return null;
   const lv = levelFromXp(me.profile.xp);
   const online = backend?.mode === 'online';
+  const dash = online && (backend.isAdmin() || isOfficialAccount(me.profile.id));
   const rooms = net.available();
   const missionsDone = me.missions.list.filter((m) => m.progress >= m.goal).length;
   const claimable = me.missions.list.some((m) => m.progress >= m.goal && !m.claimed) || (missionsDone === 3 && !me.missions.bonusClaimed && me.missions.list.every((m) => m.claimed));
 
   return (
     <div className="screen">
-      <div className="topbar">
+      <div className={'topbar menubar' + (dash ? ' has-dash' : '')}>
         <div className="title" style={{ gap: 10 }}>
           <Avatar look={me.profile.look} scale={1} />
-          <span>{me.profile.nickname}<OfficialMark id={me.profile.id} label /></span>
-          <span className="chip">Lv.{lv.level}</span>
-          {backend?.isAdmin() && <span className="chip gold" title="모든 아이템이 열려 있어요">관리자</span>}
+          <span className="nm"><span>{me.profile.nickname}</span><OfficialMark id={me.profile.id} label /></span>
+          <span className="chip lv">Lv.{lv.level}</span>
+          {backend?.isAdmin() && <span className="chip gold hide-sm" title="모든 아이템이 열려 있어요">관리자</span>}
           <span className="prog xp hide-sm" style={{ width: 90 }} title={`경험치 ${lv.into}/${lv.need}`}><i style={{ width: `${(lv.into / lv.need) * 100}%` }} /></span>
         </div>
         <div className="spacer" />
@@ -99,13 +101,13 @@ export function Menu() {
           <span className={'dot ' + (!online ? 'off' : conn === 'online' ? '' : 'wait')} />
           <span className="hide-sm">{!online ? '오프라인' : conn === 'online' ? '온라인' : '연결 중'}</span>
         </span>
-        {online && (backend.isAdmin() || isOfficialAccount(me.profile.id)) && <Btn variant="ghost" icon="eye" onClick={() => go({ name: 'dashboard' })}>대시보드</Btn>}
+        {dash && <Btn variant="ghost" icon="eye" onClick={() => go({ name: 'dashboard' })} aria-label="대시보드"><span className="hide-sm">대시보드</span></Btn>}
         <Btn variant="ghost" icon="settings" onClick={() => go({ name: 'settings' })} aria-label="설정" />
       </div>
       <div className="menu">
         <div className="menu-left">
-          <div className="menu-logo"><Logo scale={5} /></div>
-          <div className="muted" style={{ marginTop: 6 }}>직접 만든 맵에서, 8명이 함께, 단 한 번의 질주.</div>
+          <div className="menu-logo"><Logo scale={compact ? 3 : 5} /></div>
+          <div className="muted menu-tagline">직접 만든 맵에서, 8명이 함께, 단 한 번의 질주.</div>
           <div className="menu-stage"><Stage look={me.profile.look} /></div>
           <div className="menu-daily">
             <button className="px daily-card" onClick={() => { audio.play('click'); setState({ modal: 'attendance' }); }}>
@@ -135,11 +137,11 @@ export function Menu() {
           <MenuButton icon="room" title="마이룸" desc="가구를 배치해 나만의 방 꾸미기" onClick={() => go({ name: 'myroom' })} />
           <MenuButton icon="profile" title="프로필" desc="꾸미기 · 기록 · 내가 만든 맵" onClick={() => go({ name: 'profile' })} />
           {note && (
-            <div className="px flat p2 small muted" style={{ padding: '8px 10px' }}>
+            <div className="px flat p2 small muted wide" style={{ padding: '8px 10px' }}>
               {note}
             </div>
           )}
-          {online && conn !== 'online' && <div className="small gold">Supabase와 다시 연결하는 중...</div>}
+          {online && conn !== 'online' && <div className="small gold wide">Supabase와 다시 연결하는 중...</div>}
           <Btn variant={tutorialDone() ? 'ghost' : 'primary'} size="sm" icon="info" onClick={() => go({ name: 'tutorial' })}>{tutorialDone() ? '튜토리얼 · 조작법' : '처음이라면? 1분 튜토리얼'}</Btn>
         </div>
       </div>

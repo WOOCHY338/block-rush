@@ -4,6 +4,7 @@ import { useApp, setMe, go, toast, errText } from '../../state/app.ts';
 import { boot, connectRealtime } from '../../boot.ts';
 import { defaultLook } from '../../../shared/cosmetics.ts';
 import { audio } from '../../game/audio/audio.ts';
+import { isTouchDevice } from '../../game/input.ts';
 import { NICK_MAX, NICK_MIN } from '../../../shared/profile.ts';
 
 export function Welcome() {
@@ -68,7 +69,7 @@ export function Welcome() {
             <form className="col grow" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
               <div className="field">
                 <label htmlFor="nick">닉네임 ({NICK_MIN}~{NICK_MAX}자)</label>
-                <input id="nick" className="input" autoFocus maxLength={NICK_MAX} value={nick} onChange={(e) => setNick(e.target.value)} placeholder="레이서 이름" autoComplete="off" />
+                <input id="nick" className="input" autoFocus={!isTouchDevice()} maxLength={NICK_MAX} value={nick} onChange={(e) => setNick(e.target.value)} placeholder="레이서 이름" autoComplete="off" />
               </div>
               <Btn variant="primary" size="lg" type="submit" disabled={busy || nick.trim().length < NICK_MIN} icon="play">
                 {pendingGoogle ? '이 닉네임으로 시작' : online ? '게스트로 시작' : '시작하기'}
